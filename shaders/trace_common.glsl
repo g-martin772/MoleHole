@@ -78,9 +78,12 @@ layout(set = 0, binding = 1, std140) uniform RaytraceParamsBlock
     vec4 u_trailGrid;
     vec4 u_trailGrid2; // x = hash table size (power of two)
 
-    vec4 u_holePrecision[8]; // per hole x = a* - spin, y = r+ - horizonRadius: what the floats of u_blackHoles drop
+    vec4 u_holePrecision[8]; // per hole x = a* - spin, y = r+ - horizonRadius: what the floats of u_blackHoles drop;
+                             // z = 1: charge is Bronnikov's magnetic charge
 
     vec4 u_meshClusters[8];
+
+    vec4 u_spacetimeOptions; // x = 1: photons around Bronnikov holes follow the NED effective metric
 };
 
 layout(set = 0, binding = 2) uniform sampler2D u_skyboxTexture;

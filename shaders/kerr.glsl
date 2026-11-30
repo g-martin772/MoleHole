@@ -1,15 +1,19 @@
-// Null geodesics of the Kerr–Newman family in Boyer–Lindquist coordinates (G = c = 1).
-// Schwarzschild (a = Q = 0), Kerr (Q = 0) and Reissner–Nordström (a = 0) are special cases; the host
-// zeroes a / Q according to the selected metric and precomputes r+ and the ISCO (src/rendering/metric.cppm).
+// Null geodesics of the Kerr–Newman family in Boyer–Lindquist coordinates (G = c = 1), and of Bronnikov's regular
+// magnetic black hole. Schwarzschild (a = Q = 0), Kerr (Q = 0) and Reissner–Nordström (a = 0) are special cases; the
+// host zeroes a / Q according to the selected metric and precomputes r+ and the ISCO (src/rendering/metric.cppm).
+// Bronnikov is Kerr–Newman with a = Q = 0 and M replaced by the mass function m(r) in Delta; its photons follow the
+// effective metric of nonlinear electrodynamics, the angular part of the Hamiltonian scaled by h(r).
 // The integration runs in `real` (double with GPP_PRECISION_F64). Background and sources:
-// docs/notes/metric_rendering.md
+// docs/notes/metric_rendering.md, docs/notes/bronnikov.md
 
 struct Spacetime {
     real M;
     real a;
     real Q;
-    real rPlus;
-    real rMinus; // r- = 2M - r+, both roots of Delta
+    real g;     // Bronnikov's magnetic charge; 0 for Kerr–Newman
+    bool ned;   // photons on the NED effective metric (g > 0 and spacetime.ned_photons)
+    real rPlus; // where rays stop: r+, or for a horizonless Bronnikov object its NED optical boundary or core radius
+    real rMinus; // r- = 2M - r+, both roots of Delta (Kerr–Newman only)
     real rIsco;
 };
 
@@ -17,18 +21,64 @@ Spacetime spacetimeOf(BlackHoleData bh, vec4 dropped) {
     Spacetime st;
     st.M = real(bh.mass);
     st.a = (real(bh.spin) + real(dropped.x)) * st.M;
-    st.Q = real(bh.charge) * st.M;
+    bool magnetic = dropped.z > 0.5f;
+    st.Q = magnetic ? real(0.0) : real(bh.charge) * st.M;
+    st.g = magnetic ? real(bh.charge) * st.M : real(0.0);
+    st.ned = st.g > real(0.0) && u_spacetimeOptions.x > 0.5f;
     st.rPlus = real(bh.horizonRadius) + real(dropped.y);
     st.rMinus = real(2.0) * st.M - st.rPlus;
     st.rIsco = real(bh.iscoRadius);
     return st;
 }
 
+// Bronnikov's mass function m(r) = M (1 - tanh s), s = g^2 / (2 M r), and m'(r); with e = exp(-2s),
+// 1 - tanh s = 2e / (1 + e) and sech^2 s = 4e / (1 + e)^2 keep their precision in the core (MassFunction).
+void bronnikovMass(Spacetime st, real r, out real m, out real dm) {
+    real s = st.g * st.g / (real(2.0) * st.M * r);
+    real e = rexp(real(-2.0) * s);
+    real sech2 = real(4.0) * e / rsq(real(1.0) + e);
+    m = st.M * real(2.0) * e / (real(1.0) + e);
+    dm = st.M * s * sech2 / r;
+}
+
 // Delta = r^2 - 2Mr + a^2 + Q^2 factored as (r - r+)(r - r-): the expanded form cancels catastrophically near the
 // horizon of a near-extremal hole (r - M ~ 1e-5 M), the factored one keeps the relative precision of r - r+.
-// HorizonDelta in src/rendering/metric.cppm; docs/notes/near_extremal.md
+// Bronnikov: r^2 - 2 m(r) r. HorizonDelta in src/rendering/metric.cppm; docs/notes/near_extremal.md
 real horizonDelta(Spacetime st, real r) {
+    if (st.g > real(0.0)) {
+        real m, dm;
+        bronnikovMass(st, r, m, dm);
+        return r * r - real(2.0) * m * r;
+    }
     return (r - st.rPlus) * (r - st.rMinus);
+}
+
+real horizonDeltaDerivative(Spacetime st, real r) {
+    if (st.g > real(0.0)) {
+        real m, dm;
+        bronnikovMass(st, r, m, dm);
+        return real(2.0) * r - real(2.0) * m - real(2.0) * r * dm;
+    }
+    return real(2.0) * r - real(2.0) * st.M;
+}
+
+// NED factor h on the angular part of the photon Hamiltonian and dh/dr (NedAngularFactor in
+// src/rendering/metric.cppm): h = 1 + s (3 s T^2 - s - 5 T) / (2 (2 - s T)), T = tanh s; 1 without NED.
+void nedFactor(Spacetime st, real r, out real h, out real dh) {
+    h = real(1.0);
+    dh = real(0.0);
+    if (!st.ned) return;
+    real s = st.g * st.g / (real(2.0) * st.M * r);
+    real e = rexp(real(-2.0) * s);
+    real t = (real(1.0) - e) / (real(1.0) + e);
+    real sech2 = real(4.0) * e / rsq(real(1.0) + e);
+    real n = s * (real(3.0) * s * t * t - s - real(5.0) * t);
+    real d = real(2.0) * (real(2.0) - s * t);
+    real dn = (real(3.0) * s * t * t - s - real(5.0) * t)
+            + s * (real(3.0) * t * t + real(6.0) * s * t * sech2 - real(1.0) - real(5.0) * sech2);
+    real dd = real(-2.0) * (t + s * sech2);
+    h = real(1.0) + n / d;
+    dh = -(dn * d - n * dd) / (d * d) * s / r;
 }
 
 // Rays closer to the horizon than this are captured: 1% of the horizon's distance from r = M (0.01 M for
@@ -137,8 +187,9 @@ real radialSpeedScale(Spacetime st, real r, real theta, real E, real L) {
 }
 
 // Hamiltonian H = K / (2 Sigma) in Carter's separated form with p_t = -E and p_phi = L conserved:
-//   K = Delta p_r^2 + p_theta^2 + (L / sin(theta) - a E sin(theta))^2 - ((r^2 + a^2) E - a L)^2 / Delta
-// State y = (r, theta, p_r, p_theta); phi is integrated alongside for the disk and the exit direction.
+//   K = Delta p_r^2 + h (p_theta^2 + (L / sin(theta) - a E sin(theta))^2) - ((r^2 + a^2) E - a L)^2 / Delta
+// h = 1 except on the NED effective metric (nedFactor). State y = (r, theta, p_r, p_theta); phi is integrated
+// alongside for the disk and the exit direction.
 void geodesicRhs(Spacetime st, real E, real L, rvec4 y, out rvec4 dy, out real dphi, out real K) {
     real r = y.x, pr = y.z, pth = y.w;
     real a = st.a, a2 = a * a;
@@ -150,20 +201,23 @@ void geodesicRhs(Spacetime st, real E, real L, rvec4 y, out rvec4 dy, out real d
     real Delta = horizonDelta(st, r);
     real P = (r * r + a2) * E - a * L;
     real T = L / s - a * E * s;
-    K = Delta * pr * pr + pth * pth + T * T - P * P / Delta;
+    real hAng, dhAng;
+    nedFactor(st, r, hAng, dhAng);
+    real angular = pth * pth + T * T;
+    K = Delta * pr * pr + hAng * angular - P * P / Delta;
 
-    real dDelta = real(2.0) * r - real(2.0) * st.M;
+    real dDelta = horizonDeltaDerivative(st, r);
     real dP = real(2.0) * r * E;
-    real Kr = dDelta * pr * pr - (real(2.0) * P * dP * Delta - P * P * dDelta) / (Delta * Delta);
-    real Ktheta = real(2.0) * T * (-L * ct / (s * s) - a * E * ct);
+    real Kr = dDelta * pr * pr + dhAng * angular - (real(2.0) * P * dP * Delta - P * P * dDelta) / (Delta * Delta);
+    real Ktheta = hAng * real(2.0) * T * (-L * ct / (s * s) - a * E * ct);
     real SigmaR = real(2.0) * r;
     real SigmaTheta = real(-2.0) * a2 * ct * s;
 
     dy.x = Delta * pr / Sigma;
-    dy.y = pth / Sigma;
+    dy.y = hAng * pth / Sigma;
     dy.z = real(-0.5) * (Kr - K * SigmaR / Sigma) / Sigma;
     dy.w = real(-0.5) * (Ktheta - K * SigmaTheta / Sigma) / Sigma;
-    dphi = (T / s + a * P / Delta) / Sigma;
+    dphi = (hAng * T / s + a * P / Delta) / Sigma;
 }
 
 // k1 / f1 are the derivatives at y, already evaluated by the caller to choose the step size.
@@ -179,6 +233,8 @@ void geodesicStep(Spacetime st, real E, real L, inout rvec4 y, inout real phi, r
 
 // Photon momentum seen by a ZAMO at (r, theta) travelling along the unit local direction n (components
 // along e_r, e_theta, e_phi), normalised to unit energy in that frame. Exactly null by construction.
+// On the NED effective metric light is anisotropic, w^2 = k_r^2 + h (k_theta^2 + k_phi^2): n is the ray (group
+// velocity, what the pixel sees), the wave vector is k = c (n_r, n_theta / h, n_phi / h) (MakePhotonFromZamoDirection).
 void launchPhoton(Spacetime st, real r, real theta, vec3 n, out real E, out real L, out real pr, out real pth) {
     real s, ct;
     rsincos_pair(theta, s, ct);
@@ -190,10 +246,19 @@ void launchPhoton(Spacetime st, real r, real theta, vec3 n, out real E, out real
     real alpha, omega;
     zamo(st, r, theta, alpha, omega);
 
-    L = sqrt(A / Sigma) * abs(s) * real(n.z);
+    rvec3 k = rvec3(n);
+    if (st.ned) {
+        real hAng, dhAng;
+        nedFactor(st, r, hAng, dhAng);
+        hAng = max(hAng, real(1e-6));
+        real c = real(1.0) / sqrt(k.x * k.x + (k.y * k.y + k.z * k.z) / hAng);
+        k = rvec3(c * k.x, c * k.y / hAng, c * k.z / hAng);
+    }
+
+    L = sqrt(A / Sigma) * abs(s) * k.z;
     E = alpha + omega * L;
-    pr = sqrt(Sigma / Delta) * real(n.x);
-    pth = sqrt(Sigma) * real(n.y);
+    pr = sqrt(Sigma / Delta) * k.x;
+    pth = sqrt(Sigma) * k.y;
 }
 
 // Aberration and Doppler shift between co-located frames (BoostPhoton in src/physics/observer.cppm). k is the
@@ -210,7 +275,9 @@ void boostPhoton(vec3 v, vec3 k, out vec3 kTarget, out float energyRatio) {
 // Angular velocity of a prograde circular equatorial orbit at radius r (see ProgradeOrbitalFrequency).
 real keplerOmega(Spacetime st, real r) {
     real a = st.a;
-    real df = (real(2.0) * st.Q * st.Q - real(2.0) * st.M * r) / (r * r * r);
+    real m = st.M, dm = real(0.0);
+    if (st.g > real(0.0)) bronnikovMass(st, r, m, dm);
+    real df = real(2.0) * dm / r + (real(2.0) * st.Q * st.Q - real(2.0) * m * r) / (r * r * r);
     real dgtt = df;
     real dgtphi = -a * df;
     real dgphiphi = real(2.0) * r + a * a * df;

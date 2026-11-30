@@ -174,7 +174,7 @@ Render:
 ```
 
 ### Settings worth knowing
-- `transport.mode`: Straight / Analytic lens / Integrated. Only Integrated evaluates the spacetime (`spacetime.solution`: Schwarzschild, Kerr, Reissner-Nordstrom, Kerr-Newman; spin a* and charge q* come from each black hole)
+- `transport.mode`: Straight / Analytic lens / Integrated. Only Integrated evaluates the spacetime (`spacetime.solution`: Schwarzschild, Kerr, Reissner-Nordstrom, Kerr-Newman; spin a* and charge q* come from each black hole). A hole whose charge theory is Bronnikov is Bronnikov's regular magnetic black hole under the charged solutions; `spacetime.ned_photons` (on by default) makes its light follow the effective metric of nonlinear electrodynamics (docs/notes/bronnikov.md, `templates/bronnikov.yaml`)
 - `camera.observer`: ZAMO (default) / Static / Orbiting / Raindrop (free fall). Sets how the camera moves relative to the black hole, Integrated transport only. A moving camera sees the sky aberrated (shifted towards its direction of motion) and the disk Doppler shifted; the sky background itself is not colour- or brightness-shifted. Where the observer cannot exist (Static inside the ergosphere, Orbiting inside the photon orbit) the camera falls back to the ZAMO. `camera.observer_orbit` (Prograde / Retrograde) picks the direction for Orbiting. Background: `docs/notes/observers.md`
 - `sampling.resolution_scale` (25-200 %): the tracer renders at that share of the viewport and the image is scaled. Bloom width is kept the same on screen
 - `sampling.governor` + `sampling.budget_ms`: while editing or playing, lowers the resolution scale (to 25 % at worst) when the frame time exceeds the budget and restores it with headroom; never in reference views or exports
@@ -216,7 +216,7 @@ build/MoleHole --export-image pipeline.png --set debug.stage=Mosaic
 | Component | Fields |
 |---|---|
 | Transform | position, rotation, scale |
-| BlackHole | mass (kg), spin range, spin a*, spin gap, charge q*, spin axis; derived r_g, horizon, ISCO, effective a* |
+| BlackHole | mass (kg), spin range, spin a*, spin gap, charge theory (Maxwell / Bronnikov), charge q*, spin axis; derived r_g, horizon, ISCO, effective a* |
 | Sphere | radius (m), spin, color, spin axis, texture |
 | Mesh | mesh asset, metres per model unit |
 | Geodesic Body | launch mode, retrograde, launch velocity; readouts status, proper time, clock rate, speed vs ZAMO, r/M |

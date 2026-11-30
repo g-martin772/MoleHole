@@ -4,13 +4,17 @@ import std;
 import :Rendering.Metric;
 
 // Timelike and null geodesics of the Kerr–Newman family in Boyer–Lindquist coordinates (G = c = 1, lengths and
-// times in units of the caller's mass). CPU counterpart of shaders/kerr.glsl: the same Carter-form Hamiltonian,
+// times in units of the caller's mass), and of Bronnikov's regular black hole (Kerr–Newman form with a = Q = 0 and
+// M replaced by the mass function m(r)). CPU counterpart of shaders/kerr.glsl: the same Carter-form Hamiltonian,
 // plus coordinate time, the rest-mass term and an adaptive Dormand–Prince 5(4) integrator.
-// Test particles are neutral; Q only enters through the metric. Background and sources: docs/notes/geodesics.md
+// Test particles are neutral; Q only enters through the metric. Photons in Bronnikov's nonlinear electrodynamics
+// follow the effective metric: the angular part of the Hamiltonian carries the factor h(r) (NedAngularFactor).
+// Background and sources: docs/notes/geodesics.md, docs/notes/bronnikov.md
 export namespace MoleHole
 {
     enum class GeodesicKind : std::int32_t { Timelike = 0, Null = 1 };
-    enum class GeodesicStatus : std::int32_t { Ok = 0, Captured = 1, StepLimit = 2, NonFinite = 3 };
+    // Absorbed: a photon reached the optical boundary of Bronnikov's NED, where its effective light cone degenerates.
+    enum class GeodesicStatus : std::int32_t { Ok = 0, Captured = 1, StepLimit = 2, NonFinite = 3, Absorbed = 4 };
 
     template <typename Real>
     struct KerrNewmanSpacetime
@@ -18,22 +22,77 @@ export namespace MoleHole
         Real M{1};
         Real A{0};
         Real Q{0};
-        Real HorizonRadius{2};      // r+
+        // r+: for a horizonless Bronnikov object the numerical core radius kRegularCoreRadiusM instead
+        Real HorizonRadius{2};
         Real InnerHorizonRadius{0}; // r-
+        Real G{0};                  // Bronnikov's magnetic charge; 0 for Kerr–Newman
+        bool Ned{false};            // photon on the NED effective metric (null geodesic with G > 0 and NedPhotons)
+        Real OpticalBoundary{0};    // NedOpticalBoundaryRadius when Ned
     };
 
+    // Bronnikov's s = g² / (2 M r) and e = exp(-2s); m = M 2e / (1 + e), see MassFunction in src/rendering/metric.cppm.
+    template <typename Real>
+    [[nodiscard]] std::array<Real, 3> BronnikovMass(const KerrNewmanSpacetime<Real>& st, const Real r)
+    {
+        const Real s = st.G * st.G / (Real(2) * st.M * r);
+        const Real e = std::exp(Real(-2) * s);
+        const Real sech2 = Real(4) * e / ((Real(1) + e) * (Real(1) + e));
+        return {st.M * Real(2) * e / (Real(1) + e), st.M * s * sech2 / r, s};
+    }
+
     // Δ = r² - 2Mr + a² + Q² as (r - r+)(r - r-), which keeps its precision close to the horizon of a near-extremal
-    // hole (see HorizonDelta in src/rendering/metric.cppm).
+    // hole (see HorizonDelta in src/rendering/metric.cppm). Bronnikov: r² - 2 m(r) r.
     template <typename Real>
     [[nodiscard]] Real HorizonDelta(const KerrNewmanSpacetime<Real>& st, const Real r)
     {
+        if (st.G > Real(0)) return r * r - Real(2) * BronnikovMass(st, r)[0] * r;
         return (r - st.HorizonRadius) * (r - st.InnerHorizonRadius);
     }
 
+    // dΔ/dr: 2r - 2M, or 2r - 2m - 2r m' for Bronnikov.
     template <typename Real>
-    [[nodiscard]] KerrNewmanSpacetime<Real> MakeSpacetime(const KerrNewmanParams& p)
+    [[nodiscard]] Real HorizonDeltaDerivative(const KerrNewmanSpacetime<Real>& st, const Real r)
+    {
+        if (st.G > Real(0))
+        {
+            const auto m = BronnikovMass(st, r);
+            return Real(2) * r - Real(2) * m[0] - Real(2) * r * m[1];
+        }
+        return Real(2) * r - Real(2) * st.M;
+    }
+
+    // NED factor h on the angular part of the photon Hamiltonian and dh/dr (NedAngularFactor); (1, 0) otherwise.
+    template <typename Real>
+    [[nodiscard]] std::array<Real, 2> AngularFactor(const KerrNewmanSpacetime<Real>& st, const Real r)
+    {
+        if (!st.Ned) return {Real(1), Real(0)};
+        const Real s = st.G * st.G / (Real(2) * st.M * r);
+        const Real t = std::tanh(s);
+        const Real sech2 = Real(1) - t * t;
+        const Real n = s * (Real(3) * s * t * t - s - Real(5) * t);
+        const Real d = Real(2) * (Real(2) - s * t);
+        const Real dn = (Real(3) * s * t * t - s - Real(5) * t)
+                        + s * (Real(3) * t * t + Real(6) * s * t * sech2 - Real(1) - Real(5) * sech2);
+        const Real dd = Real(-2) * (t + s * sech2);
+        return {Real(1) + n / d, -(dn * d - n * dd) / (d * d) * s / r};
+    }
+
+    // `kind` decides whether photons see the NED effective metric; timelike geodesics always follow the metric.
+    template <typename Real>
+    [[nodiscard]] KerrNewmanSpacetime<Real> MakeSpacetime(const KerrNewmanParams& p, const GeodesicKind kind)
     {
         const Real m = static_cast<Real>(p.Mass);
+        if (IsBronnikov(p))
+        {
+            const auto horizons = SolveBronnikovHorizons(p);
+            const bool ned = kind == GeodesicKind::Null && p.NedPhotons;
+            return {.M = m,
+                    .HorizonRadius = static_cast<Real>(horizons.Exists ? horizons.Outer : kRegularCoreRadiusM * p.Mass),
+                    .InnerHorizonRadius = static_cast<Real>(horizons.Inner),
+                    .G = static_cast<Real>(p.MagneticCharge),
+                    .Ned = ned,
+                    .OpticalBoundary = ned ? static_cast<Real>(NedOpticalBoundaryRadius(p)) : Real(0)};
+        }
         const Real a = static_cast<Real>(p.SpinParameter);
         const Real q = static_cast<Real>(p.Charge);
         const Real root = std::sqrt(std::max((m - a) * (m + a) - q * q, Real(0)));
@@ -89,7 +148,8 @@ export namespace MoleHole
     }
 
     // Hamilton's equations for H = K / (2 Sigma) in Carter's separated form with p_t = -E and p_phi = L:
-    //   K = Delta p_r^2 + p_theta^2 + (L / sin(theta) - a E sin(theta))^2 - ((r^2 + a^2) E - a L)^2 / Delta
+    //   K = Delta p_r^2 + h (p_theta^2 + (L / sin(theta) - a E sin(theta))^2) - ((r^2 + a^2) E - a L)^2 / Delta
+    // with h = 1 except for photons on Bronnikov's NED effective metric (a = 0 there).
     // K / Sigma is the full contraction g^{μν} p_μ p_ν, so the same equations hold for any rest mass; H = -μ²/2
     // is fixed by the initial data. dt/dλ = -∂H/∂E, dφ/dλ = ∂H/∂L.
     template <typename Real>
@@ -108,23 +168,25 @@ export namespace MoleHole
         const Real delta = HorizonDelta(st, r);
         const Real p = (r * r + a2) * energy - a * angularMomentum;
         const Real t = angularMomentum / s - a * energy * s;
-        const Real k = delta * pr * pr + pth * pth + t * t - p * p / delta;
+        const auto [h, dh] = AngularFactor(st, r);
+        const Real angular = pth * pth + t * t;
+        const Real k = delta * pr * pr + h * angular - p * p / delta;
 
-        const Real dDelta = Real(2) * r - Real(2) * st.M;
+        const Real dDelta = HorizonDeltaDerivative(st, r);
         const Real dP = Real(2) * r * energy;
-        const Real kR = dDelta * pr * pr - (Real(2) * p * dP * delta - p * p * dDelta) / (delta * delta);
-        const Real kTheta = Real(2) * t * (-angularMomentum * ct / (s * s) - a * energy * ct);
+        const Real kR = dDelta * pr * pr + dh * angular - (Real(2) * p * dP * delta - p * p * dDelta) / (delta * delta);
+        const Real kTheta = h * Real(2) * t * (-angularMomentum * ct / (s * s) - a * energy * ct);
         const Real sigmaR = Real(2) * r;
         const Real sigmaTheta = Real(-2) * a2 * ct * s;
         const Real half = static_cast<Real>(0.5);
 
         return {
             delta * pr / sigma,
-            pth / sigma,
+            h * pth / sigma,
             -half * (kR - k * sigmaR / sigma) / sigma,
             -half * (kTheta - k * sigmaTheta / sigma) / sigma,
-            (t / s + a * p / delta) / sigma,
-            (a * s * t + (r * r + a2) * p / delta) / sigma,
+            (h * t / s + a * p / delta) / sigma,
+            (h * a * s * t + (r * r + a2) * p / delta) / sigma,
         };
     }
 
@@ -148,14 +210,14 @@ export namespace MoleHole
     template <typename Real>
     [[nodiscard]] GeodesicVector<Real> GeodesicDerivative(const KerrNewmanParams& p, const GeodesicState<Real>& state)
     {
-        return GeodesicDerivative(MakeSpacetime<Real>(p), state.Energy, state.AngularMomentum, ToVector(state));
+        return GeodesicDerivative(MakeSpacetime<Real>(p, state.Kind), state.Energy, state.AngularMomentum, ToVector(state));
     }
 
-    // H = ½ g^{μν} p_μ p_ν; -½ for a timelike geodesic, 0 for a null one.
+    // H = ½ g^{μν} p_μ p_ν; -½ for a timelike geodesic, 0 for a null one (g_eff for a photon in Bronnikov's NED).
     template <typename Real>
     [[nodiscard]] Real GeodesicHamiltonian(const KerrNewmanParams& params, const GeodesicState<Real>& state)
     {
-        const auto st = MakeSpacetime<Real>(params);
+        const auto st = MakeSpacetime<Real>(params, state.Kind);
         const Real a2 = st.A * st.A;
         const Real r = state.R;
         const Real s = SafeSin(std::sin(state.Theta));
@@ -164,7 +226,8 @@ export namespace MoleHole
         const Real delta = HorizonDelta(st, r);
         const Real p = (r * r + a2) * state.Energy - st.A * state.AngularMomentum;
         const Real t = state.AngularMomentum / s - st.A * state.Energy * s;
-        const Real k = delta * state.Pr * state.Pr + state.Ptheta * state.Ptheta + t * t - p * p / delta;
+        const Real h = AngularFactor(st, r)[0];
+        const Real k = delta * state.Pr * state.Pr + h * (state.Ptheta * state.Ptheta + t * t) - p * p / delta;
         return k / (Real(2) * sigma);
     }
 
@@ -176,11 +239,12 @@ export namespace MoleHole
     }
 
     // Carter's constant Q = p_theta² + cos²(theta) (a² (μ² - E²) + L² / sin²(theta)), the third constant of motion
-    // that makes Kerr–Newman geodesics integrable. Zero for equatorial orbits.
+    // that makes Kerr–Newman geodesics integrable. Zero for equatorial orbits. Also conserved on the NED effective
+    // metric, whose h multiplies the whole angular part (a = 0).
     template <typename Real>
     [[nodiscard]] Real CarterConstant(const KerrNewmanParams& params, const GeodesicState<Real>& state)
     {
-        const auto st = MakeSpacetime<Real>(params);
+        const auto st = MakeSpacetime<Real>(params, state.Kind);
         const Real s = SafeSin(std::sin(state.Theta));
         const Real ct = std::cos(state.Theta);
         const Real e = state.Energy;
@@ -197,7 +261,7 @@ export namespace MoleHole
                                                                   const double energy, const double angularMomentum,
                                                                   const double pTheta, const double radialSign)
     {
-        const auto st = MakeSpacetime<Real>(params);
+        const auto st = MakeSpacetime<Real>(params, kind);
         const Real rr = static_cast<Real>(r);
         const Real e = static_cast<Real>(energy);
         const Real l = static_cast<Real>(angularMomentum);
@@ -212,9 +276,10 @@ export namespace MoleHole
         const Real p = (rr * rr + a2) * e - st.A * l;
         const Real t = l / s - st.A * e * s;
         const Real potential = p * p / delta;
-        Real pr2 = (potential - RestMassSquared<Real>(kind) * sigma - pth * pth - t * t) / delta;
+        const Real h = AngularFactor(st, rr)[0];
+        Real pr2 = (potential - RestMassSquared<Real>(kind) * sigma - h * (pth * pth + t * t)) / delta;
         // At a radial turning point p_r² is round-off, and its square root would turn that into a real kick
-        const Real slack = Real(64) * std::numeric_limits<Real>::epsilon() * (potential + sigma + pth * pth + t * t) / delta;
+        const Real slack = Real(64) * std::numeric_limits<Real>::epsilon() * (potential + sigma + std::abs(h) * (pth * pth + t * t)) / delta;
         if (!(pr2 > -slack)) return std::nullopt;
         if (pr2 < slack) pr2 = Real(0);
 
@@ -232,14 +297,15 @@ export namespace MoleHole
 
     // Particle or photon at (r, theta, phi) seen by the local zero-angular-momentum observer (ZAMO) with energy
     // `localEnergy` and momentum `localMomentum` along (e_r, e_theta, e_phi). Generalises launchPhoton in
-    // shaders/kerr.glsl. The ZAMO tetrad e_t = (∂_t + ω ∂_φ) / α gives E = α ε + ω L.
+    // shaders/kerr.glsl. The ZAMO tetrad e_t = (∂_t + ω ∂_φ) / α gives E = α ε + ω L. The momentum is the covector
+    // (wave vector); for a photon on the NED effective metric it is not along the ray, see MakePhotonFromZamoDirection.
     template <typename Real>
     [[nodiscard]] GeodesicState<Real> MakeGeodesicFromZamoMomentum(const KerrNewmanParams& params, const GeodesicKind kind,
                                                                    const double r, const double theta, const double phi,
                                                                    const Real localEnergy,
                                                                    const std::array<Real, 3>& localMomentum)
     {
-        const auto st = MakeSpacetime<Real>(params);
+        const auto st = MakeSpacetime<Real>(params, kind);
         const Real rr = static_cast<Real>(r);
         const Real a2 = st.A * st.A;
         const Real s = SafeSin(std::sin(static_cast<Real>(theta)));
@@ -279,18 +345,29 @@ export namespace MoleHole
     }
 
     // Photon with unit energy in the local ZAMO frame travelling along `direction` (normalised here).
+    // On the NED effective metric the dispersion relation in the ZAMO frame is ω² = k_r² + h (k_θ² + k_φ²): light is
+    // anisotropic and the ray (group velocity ∝ (k_r, h k_θ, h k_φ)) is not along the wave vector. `direction` is the
+    // ray, what a pixel sees, so k = c (n_r, n_θ / h, n_φ / h) with c = 1 / √(n_r² + (n_θ² + n_φ²) / h).
+    // nullopt inside the horizon or the NED optical boundary.
     template <typename Real>
     [[nodiscard]] std::optional<GeodesicState<Real>> MakePhotonFromZamoDirection(const KerrNewmanParams& params,
                                                                                  const double r, const double theta,
                                                                                  const double phi,
                                                                                  const std::array<double, 3>& direction)
     {
-        const std::array<Real, 3> n{static_cast<Real>(direction[0]), static_cast<Real>(direction[1]),
-                                    static_cast<Real>(direction[2])};
+        std::array<Real, 3> n{static_cast<Real>(direction[0]), static_cast<Real>(direction[1]),
+                              static_cast<Real>(direction[2])};
         const Real length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        if (!(length > Real(0)) || r <= OuterHorizonRadius(params)) return std::nullopt;
-        return MakeGeodesicFromZamoMomentum<Real>(params, GeodesicKind::Null, r, theta, phi, Real(1),
-                                                  {n[0] / length, n[1] / length, n[2] / length});
+        if (!(length > Real(0)) || r <= OuterHorizonRadius(params) || r <= NedOpticalBoundaryRadius(params)) return std::nullopt;
+        for (auto& component : n) component /= length;
+        const Real h = AngularFactor(MakeSpacetime<Real>(params, GeodesicKind::Null), static_cast<Real>(r))[0];
+        if (!(h > Real(0))) return std::nullopt;
+        if (h != Real(1))
+        {
+            const Real scale = Real(1) / std::sqrt(n[0] * n[0] + (n[1] * n[1] + n[2] * n[2]) / h);
+            n = {scale * n[0], scale * n[1] / h, scale * n[2] / h};
+        }
+        return MakeGeodesicFromZamoMomentum<Real>(params, GeodesicKind::Null, r, theta, phi, Real(1), n);
     }
 
     // Circular equatorial orbit at r; nullopt at or inside the photon orbit, where it would not be timelike.
@@ -370,10 +447,14 @@ export namespace MoleHole
                            StepLimit&& limit)
     {
         if (state.Status != GeodesicStatus::Ok) return;
-        const auto st = MakeSpacetime<Real>(params);
+        const auto st = MakeSpacetime<Real>(params, state.Kind);
         const Real halfGap = std::max(static_cast<Real>(0.5) * (st.HorizonRadius - st.InnerHorizonRadius),
                                       static_cast<Real>(1e-6) * st.M);
-        const Real capture = st.HorizonRadius + static_cast<Real>(tolerance.HorizonMargin) * halfGap;
+        const Real horizonCapture = st.HorizonRadius + static_cast<Real>(tolerance.HorizonMargin) * halfGap;
+        // A photon on the NED effective metric is absorbed at the optical boundary, which lies outside the core of a
+        // horizonless Bronnikov object (inside the horizon otherwise, so the horizon captures it first)
+        const bool absorbing = st.OpticalBoundary > horizonCapture;
+        const Real capture = absorbing ? st.OpticalBoundary : horizonCapture;
         const Real epsilon = std::numeric_limits<Real>::epsilon();
         auto y = ToVector(state);
         if (!(state.Step > Real(0))) state.Step = static_cast<Real>(1e-2) * std::max(std::abs(state.R), st.M);
@@ -387,7 +468,7 @@ export namespace MoleHole
             }
             if (y[0] < capture)
             {
-                state.Status = GeodesicStatus::Captured;
+                state.Status = absorbing ? GeodesicStatus::Absorbed : GeodesicStatus::Captured;
                 break;
             }
             const auto k1 = GeodesicDerivative(st, state.Energy, state.AngularMomentum, y);
@@ -470,7 +551,7 @@ export namespace MoleHole
     template <typename Real>
     void StepGeodesicRk4(const KerrNewmanParams& params, GeodesicState<Real>& state, const Real h)
     {
-        const auto st = MakeSpacetime<Real>(params);
+        const auto st = MakeSpacetime<Real>(params, state.Kind);
         const auto y = ToVector(state);
         const auto offset = [&](const GeodesicVector<Real>& k, const Real scale)
         {

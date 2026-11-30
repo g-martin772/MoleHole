@@ -22,7 +22,8 @@ import :Physics.Observer;
 // light ray the shader approximates. Background: docs/USER_GUIDE.md, "Ray inspector".
 export namespace MoleHole
 {
-    enum class RayFate : std::int32_t { Sky = 0, Horizon = 1, Object = 2, StepLimit = 3 };
+    // Absorbed: reached the optical boundary of Bronnikov's NED, where the effective light cone degenerates
+    enum class RayFate : std::int32_t { Sky = 0, Horizon = 1, Object = 2, StepLimit = 3, Absorbed = 4 };
 
     [[nodiscard]] constexpr std::string_view RayFateName(const RayFate fate) noexcept
     {
@@ -32,6 +33,7 @@ export namespace MoleHole
         case RayFate::Horizon: return "fell into the black hole";
         case RayFate::Object: return "hit an object";
         case RayFate::StepLimit: return "ran out of steps";
+        case RayFate::Absorbed: return "absorbed at the NED optical boundary";
         }
         return "?";
     }
@@ -200,14 +202,27 @@ export namespace MoleHole
         const auto& component = scene.Registry().get<const BlackHoleComponent>(holeEntity);
         const auto physical = BlackHoleMetric(component);
         HoleFrame hole = primary->second;
-        hole.Metric = MakeKerrNewmanParams(static_cast<std::int32_t>(settings.Solution), 1.0, physical.SpinParameter, physical.Charge);
+        hole.Metric = ApplySolution(static_cast<std::int32_t>(settings.Solution), 1.0, physical);
+        hole.Metric.NedPhotons = settings.NedPhotons;
         const KerrNewmanParams& metric = hole.Metric;
         out.Curved = true;
         out.HoleName = EntityName(scene, holeEntity);
         out.LengthPerGeoM = hole.LengthM;
         out.HorizonGeo = OuterHorizonRadius(metric);
-        out.PhotonOrbitProgradeGeo = PhotonOrbitRadius(metric, OrbitDirection::Prograde);
-        out.PhotonOrbitRetrogradeGeo = PhotonOrbitRadius(metric, OrbitDirection::Retrograde);
+        if (IsBronnikov(metric))
+        {
+            // The light ring the photons actually follow: on the NED effective metric, or of the metric itself
+            const double ring = StaticLightRing(metric).Radius;
+            out.PhotonOrbitProgradeGeo = out.PhotonOrbitRetrogradeGeo = ring;
+            out.Notes.emplace_back(UsesNedOptics(metric)
+                                       ? "Bronnikov: light follows the NED effective metric"
+                                       : "Bronnikov: null geodesics of the metric (NED light propagation off)");
+        }
+        else
+        {
+            out.PhotonOrbitProgradeGeo = PhotonOrbitRadius(metric, OrbitDirection::Prograde);
+            out.PhotonOrbitRetrogradeGeo = PhotonOrbitRadius(metric, OrbitDirection::Retrograde);
+        }
 
         // A camera that is not the ZAMO sees the sky aberrated: turn its pixel direction into the ZAMO's
         glm::dvec3 zamoDir = dir;
@@ -231,6 +246,12 @@ export namespace MoleHole
         {
             out.Fate = RayFate::Horizon;
             out.Notes.emplace_back("The camera is inside the horizon");
+            return out;
+        }
+        if (!(cameraBL.x > NedOpticalBoundaryRadius(metric)))
+        {
+            out.Fate = RayFate::Absorbed;
+            out.Notes.emplace_back("The camera is inside the NED optical boundary");
             return out;
         }
 
@@ -300,7 +321,7 @@ export namespace MoleHole
             return {cameraEnergy / (ut * (energy - omega * angularMomentum)), emitter.Alpha / std::max(cameraZamo.Alpha, 1e-12)};
         };
 
-        const double capture = CaptureRadius(metric);
+        const double capture = PhotonCaptureRadius(metric);
         double closest = startBL.x;
         double windings = 0.0;
         GeodesicVector<double> previous = ToVector(*photon);
@@ -370,6 +391,11 @@ export namespace MoleHole
         out.ClosestRadiusGeo = closest;
         out.Windings = windings / (2.0 * std::numbers::pi);
         if (hitObject) return out;
+        if (photon->Status == GeodesicStatus::Absorbed)
+        {
+            out.Fate = RayFate::Absorbed;
+            return out;
+        }
         if (photon->Status == GeodesicStatus::Captured || photon->Status == GeodesicStatus::NonFinite)
         {
             out.Fate = RayFate::Horizon;
@@ -383,7 +409,7 @@ export namespace MoleHole
 
         // Escaped: on along the last tangent. The integration ran backwards, so the light came from where the path heads.
         const auto y = ToVector(*photon);
-        const auto dy = GeodesicDerivative(MakeSpacetime<double>(metric), energy, angularMomentum, y);
+        const auto dy = GeodesicDerivative(MakeSpacetime<double>(metric, GeodesicKind::Null), energy, angularMomentum, y);
         GeodesicVector<double> ahead = y;
         const double h = -1e-4 * std::max(y[0], 1.0) / std::max(std::abs(dy[0]), 1e-12);
         for (std::size_t i = 0; i < ahead.size(); ++i) ahead[i] += h * dy[i];

@@ -33,6 +33,8 @@ export namespace MoleHole
     struct RenderSettings
     {
         Spacetime Solution = Spacetime::Kerr;
+        // Light around a Bronnikov hole follows the NED effective metric (physical); off: null geodesics of the metric
+        bool NedPhotons = true;
 
         Transport TransportMode = Transport::AnalyticLens;
         float RayStepSize = 0.01f;

@@ -512,6 +512,7 @@ namespace MoleHole
                 params.DebugMode = static_cast<std::int32_t>(render.Debug);
                 params.SkyMode = static_cast<std::int32_t>(render.Sky);
                 params.MetricType = static_cast<std::int32_t>(render.Solution);
+                params.SpacetimeOptions = glm::vec4(render.NedPhotons ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
                 params.DiskAccretionRate = render.DiskAccretionRate;
                 params.DiskOpacity = render.DiskOpacity;
                 params.DiskDisplayTemperature = render.DiskDisplayTemperature;

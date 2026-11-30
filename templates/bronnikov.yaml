@@ -1,0 +1,70 @@
+# Bronnikov's regular magnetic black hole (docs/notes/bronnikov.md): the camera, disk and film look of
+# four-spacetimes.yaml, but the hole carries a magnetic charge q* = 0.8 in Bronnikov's nonlinear electrodynamics.
+# Its horizon lies at 1.61 M (Schwarzschild: 2 M), there is a second horizon at 0.23 M and no singularity inside.
+# Light follows the effective metric of the theory, so the shadow (b_c = 4.61 M) is larger than the null geodesics of
+# the metric alone would draw it (4.55 M). Compare them with --set spacetime.ned_photons=false, or in one image with
+# --set compare.overrides=spacetime.ned_photons=false (right half: metric geodesics).
+# Past the extremal charge (Charge > 1.0554) the horizons are gone: set Charge to 1.5 in the inspector to see the
+# horizonless regular object, whose dark core is the NED optical boundary at 1.27 M.
+Scene: Bronnikov regular black hole
+SchemaVersion: 2
+TimeScale: 1.0
+Entities:
+  - Guid: 7910000000000000001
+    Components:
+      Metadata:
+        Guid: 7910000000000000001
+        Name: Black hole
+        TypeTag: BlackHole
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      BlackHole:
+        Mass: 1.98847e+38
+        Spin: 0
+        Charge: 0.8
+        ChargeTheory: Bronnikov
+        SpinAxis: [0, 1, 0]
+  - Guid: 7910000000000000002
+    Components:
+      Metadata:
+        Guid: 7910000000000000002
+        Name: Camera
+        TypeTag: Camera
+      Transform:
+        Position: [-7.247413e+12, 4.636756e+11, -5.074694e+12]
+        Rotation: [0.012087, 0.886707, 0.023219, -0.461590]
+        Scale: [1, 1, 1]
+      Camera:
+        Fov: 25
+        NearPlane: 1000000
+        FarPlane: 1.0e+15
+        Primary: true
+Render:
+  Version: 1
+  Contexts:
+    Edit: Film
+    Play: Film
+    Reference: Film
+    Export: Film
+  Profiles:
+    - Name: Film
+      Description: The film look of four-spacetimes.yaml with Bronnikov's metric and NED light.
+      Base: Reference
+      Set:
+        spacetime.solution: ReissnerNordstrom
+        spacetime.ned_photons: true
+        transport.step_size: 0.02
+        transport.max_steps: 4000
+        radiometry.redshift: false
+        radiometry.doppler: false
+        disk.volumetric: false
+        disk.noise_scale: 5
+        disk.display_temperature: 4400
+        disk.hot_spots: 0
+        disk.opacity: 2
+        post.tonemap: Aces
+        post.exposure: 1.5
+        post.bloom: false
+        post.lens_flare: false

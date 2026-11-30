@@ -195,10 +195,13 @@ TEST_CASE("Tidal tensor: matches the Riemann tensor of the coordinate metric", "
         Case{{.Mass = 1.0, .SpinParameter = 0.9}, 3.0, 0.7, {0.3, -0.4, 0.5}},
         Case{{.Mass = 1.0, .SpinParameter = 0.6, .Charge = 0.5}, 5.0, 2.2, {-0.5, 0.1, -0.6}},
         Case{{.Mass = 1.0, .SpinParameter = 0.998}, 2.0, 1.3, {0.0, 0.0, 0.7}},
+        // Bronnikov's regular hole (StaticFrameRiemann), outside its horizon and inside a horizonless object's core
+        Case{{.Mass = 1.0, .MagneticCharge = 0.8}, 3.0, 1.1, {0.3, -0.2, 0.4}},
+        Case{{.Mass = 1.0, .MagneticCharge = 1.5}, 0.9, 0.6, {-0.1, 0.5, 0.2}},
     };
     for (const auto& c : cases)
     {
-        INFO("a = " << c.Params.SpinParameter << ", Q = " << c.Params.Charge << ", r = " << c.R << ", theta = " << c.Theta
+        INFO("a = " << c.Params.SpinParameter << ", Q = " << c.Params.Charge << ", g = " << c.Params.MagneticCharge << ", r = " << c.R << ", theta = " << c.Theta
              << ", v = (" << c.Velocity[0] << ", " << c.Velocity[1] << ", " << c.Velocity[2] << ")");
         const Matrix3 analytic = TidalTensor(c.Params, c.R, c.Theta, c.Velocity);
         const Matrix3 numerical = NumericalTidalTensor(c.Params, c.R, c.Theta, c.Velocity);

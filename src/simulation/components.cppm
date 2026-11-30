@@ -22,16 +22,20 @@ export namespace MoleHole
         glm::vec3 SpinAxis{0.0f, 1.0f, 0.0f};
         BlackHoleSpinRange SpinRange{BlackHoleSpinRange::ThorneLimit};
         double SpinGap{1.3e-14}; // 1 - a*, used with SpinRange = NearExtremal
+        // What q* is: an electric charge (Kerr–Newman family) or Bronnikov's magnetic charge in nonlinear
+        // electrodynamics, a regular, static black hole (spin is ignored). See docs/notes/bronnikov.md.
+        Electrodynamics ChargeTheory{Electrodynamics::Maxwell};
     };
 
     // The dimensionless spin and charge the physics uses (render and simulation alike), in geometric units of the
     // hole's own mass: √(a*² + q*²) clamped to the Thorne limit, or to 1 - kMinExtremalGap for a near-extremal hole.
+    // A Bronnikov hole has only its magnetic charge (MagneticCharge); the spin is dropped.
     [[nodiscard]] inline KerrNewmanParams BlackHoleMetric(const BlackHoleComponent& hole)
     {
         const bool extremal = hole.SpinRange == BlackHoleSpinRange::NearExtremal;
         const double spin = extremal ? 1.0 - std::clamp(hole.SpinGap, kMinExtremalGap, 1.0 - kMaxHorizonParameter)
                                      : hole.Spin;
-        return MakeKerrNewmanParams(static_cast<std::int32_t>(MetricKind::KerrNewman), 1.0, spin, hole.Charge);
+        return MakeKerrNewmanParams(static_cast<std::int32_t>(MetricKind::KerrNewman), 1.0, spin, hole.Charge, hole.ChargeTheory);
     }
 
     // a* with its sign: a negative a* reverses the spin axis, the metric only sees |a*|. Near-extremal holes spin forward.
@@ -304,14 +308,24 @@ namespace MoleHole
                     GPP::Field("SpinGap", &BlackHoleComponent::SpinGap,
                                {.Label = "1 - a*", .Min = kMinExtremalGap, .Max = 1.0 - kMaxHorizonParameter,
                                 .Speed = 1e-15, .Format = "%.3e", .VisibleField = "SpinRange", .VisibleMask = 1u << 1}),
+                    GPP::Field("ChargeTheory", &BlackHoleComponent::ChargeTheory,
+                               {.Label = "Charge theory", .Options = {"Maxwell", "Bronnikov"}}),
                     GPP::Field("Charge", &BlackHoleComponent::Charge,
-                               {.Label = "Charge q*", .Min = 0.0, .Max = 1.0, .Speed = 0.01}),
+                               {.Label = "Charge q*", .Min = 0.0, .Max = 2.0, .Speed = 0.01}),
                     GPP::Field("SpinAxis", &BlackHoleComponent::SpinAxis,
                                {.Label = "Spin Axis", .Speed = 0.01, .Kind = GPP::FieldKind::Direction}),
                     GPP::Computed<BlackHoleComponent, std::string>(
                         "Status",
                         [](const BlackHoleComponent& c) -> std::string
                         {
+                            if (c.ChargeTheory == Electrodynamics::Bronnikov && c.Charge > 0.0)
+                            {
+                                const bool spinning = c.SpinRange == BlackHoleSpinRange::NearExtremal || c.Spin != 0.0;
+                                const std::string kind = std::abs(c.Charge) < kBronnikovExtremalCharge
+                                                             ? "Bronnikov regular black hole"
+                                                             : "Bronnikov regular object (no horizon)";
+                                return spinning ? kind + "; spin ignored (static solution)" : kind;
+                            }
                             if (c.SpinRange == BlackHoleSpinRange::NearExtremal) return "Near-extremal (beyond the Thorne limit)";
                             return std::hypot(c.Spin, c.Charge) > kMaxHorizonParameter ? "Clamped to the Thorne limit"
                                                                                         : "Black hole";

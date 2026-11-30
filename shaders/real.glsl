@@ -61,6 +61,23 @@ real racos(real x) {
     return t;
 }
 
+// exp in double: x = n ln2 + r with |r| <= ln2 / 2, Taylor series of e^r to 1e-17, scaled by 2^n
+real rexp(real x) {
+    if (x < -700.0lf) return 0.0lf;
+    if (x > 700.0lf) x = 700.0lf;
+    const real LN2_HI = 6.93147180369123816490e-01lf;
+    const real LN2_LO = 1.90821492927058770002e-10lf;
+    real n = floor(x / (LN2_HI + LN2_LO) + 0.5lf);
+    real r = (x - n * LN2_HI) - n * LN2_LO;
+    real term = 1.0lf;
+    real sum = 1.0lf;
+    for (int i = 1; i < 18; i++) {
+        term *= r / real(i);
+        sum += term;
+    }
+    return ldexp(sum, int(n));
+}
+
 real ratan2(real y, real x) {
     real t = real(atan(float(y), float(x)));
     for (int i = 0; i < 2; i++) {
@@ -82,6 +99,7 @@ const real R_PI = 3.14159265358979323846;
 #define rcos cos
 #define racos acos
 #define ratan2 atan
+#define rexp exp
 #endif
 
 real rsq(real x) { return x * x; }

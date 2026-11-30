@@ -6,8 +6,8 @@ struct BlackHoleData
     float mass;
     vec3 spinAxis;
     float spin;          // a / M of the active metric (clamped on the host)
-    float charge;        // Q / M of the active metric (clamped on the host)
-    float horizonRadius; // outer horizon r+
+    float charge;        // Q / M of the active metric, or g / M of a Bronnikov hole (u_holePrecision.z = 1)
+    float horizonRadius; // where rays stop: outer horizon r+ (PhotonCaptureRadius)
     float iscoRadius;    // prograde innermost stable circular orbit
     float massSolar;     // physical mass in solar masses
 };

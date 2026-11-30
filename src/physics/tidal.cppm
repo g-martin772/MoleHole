@@ -5,7 +5,7 @@ import :Rendering.Metric;
 import :Physics.Geodesic;
 import :Physics.Observer;
 
-// The tidal tensor E_ij = R_(i u j u) of the Kerr–Newman family for any observer, G = c = 1, Boyer–Lindquist
+// The tidal tensor E_ij = R_(i u j u) of the Kerr–Newman family (and Bronnikov's regular hole) for any observer, G = c = 1, Boyer–Lindquist
 // coordinates. Geodesic deviation: d²ξ^i/dτ² = -E^i_j ξ^j, so a negative eigenvalue stretches and a positive one
 // squeezes. In Schwarzschild a static observer sees diag(-2M/r³, M/r³, M/r³) along (r̂, θ̂, φ̂).
 //
@@ -29,12 +29,41 @@ export namespace MoleHole
         return a * std::sin(theta) * std::sqrt(std::max(HorizonDelta(p, r), 0.0)) / (r * r + a * a);
     }
 
+    // Riemann tensor of a static, spherically symmetric hole (Bronnikov: a = 0, g_tt = -f, g_rr = 1/f) in its static
+    // orthonormal frame, which is Carter's frame there. Exact in f(r) and its derivatives (StaticLapse):
+    //   R_t̂r̂t̂r̂ = f''/2, R_t̂θ̂t̂θ̂ = R_t̂φ̂t̂φ̂ = f'/(2r), R_r̂θ̂r̂θ̂ = R_r̂φ̂r̂φ̂ = -f'/(2r), R_θ̂φ̂θ̂φ̂ = (1 - f)/r².
+    // Schwarzschild gives the static observer's diag(-2M/r³, M/r³, M/r³).
+    [[nodiscard]] inline FrameRiemann StaticFrameRiemann(const KerrNewmanParams& p, const double r)
+    {
+        const auto f = StaticLapse(p, r);
+        FrameRiemann riemann{};
+        const auto set = [&](const std::size_t a, const std::size_t b, const std::size_t c, const std::size_t d, const double value)
+        {
+            riemann[a][b][c][d] = value;
+            riemann[b][a][c][d] = -value;
+            riemann[a][b][d][c] = -value;
+            riemann[b][a][d][c] = value;
+            riemann[c][d][a][b] = value;
+            riemann[d][c][a][b] = -value;
+            riemann[c][d][b][a] = -value;
+            riemann[d][c][b][a] = value;
+        };
+        set(0, 1, 0, 1, 0.5 * f.D2F);
+        set(0, 2, 0, 2, 0.5 * f.DF / r);
+        set(0, 3, 0, 3, 0.5 * f.DF / r);
+        set(1, 2, 1, 2, -0.5 * f.DF / r);
+        set(1, 3, 1, 3, -0.5 * f.DF / r);
+        set(2, 3, 2, 3, (1.0 - f.F) / (r * r));
+        return riemann;
+    }
+
     // The Riemann tensor in Carter's frame. Weyl part from Ψ₂ = -M/(r - i a cosθ)³ + Q²/((r + i a cosθ)(r - i a cosθ)³)
     // with E - iB = Ψ₂ diag(2, -1, -1) along (r̂, θ̂, φ̂), B as defined by C_0ijk = ε_jkl B_li below. The literature
     // disagrees on the sign of B; this one is fixed against the coordinate Riemann tensor (tidal_tests.cpp).
     // Ricci part R_ab = (E_r² + B_r²) diag(1, -1, 1, 1) from the radial field E_r + i B_r = Q / (r - i a cosθ)².
     [[nodiscard]] inline FrameRiemann CarterFrameRiemann(const KerrNewmanParams& p, const double r, const double theta)
     {
+        if (IsBronnikov(p)) return StaticFrameRiemann(p, r);
         const std::complex<double> rho{r, -p.SpinParameter * std::cos(theta)};
         const double q2 = p.Charge * p.Charge;
         const std::complex<double> psi2 = -p.Mass / (rho * rho * rho) + q2 / (std::conj(rho) * rho * rho * rho);

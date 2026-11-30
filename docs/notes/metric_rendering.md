@@ -30,6 +30,10 @@ With Σ = r² + a² cos²θ and Δ = r² − 2Mr + a² + Q², every part of the 
 closed-form expressions. The host zeroes `a` and/or `Q` according to the selected metric, so the shader
 has no per-metric branches.
 
+Bronnikov's regular magnetic black hole enters the same expressions with a = Q = 0 and M replaced by a mass
+function m(r); its light follows the effective metric of nonlinear electrodynamics. See
+[bronnikov.md](bronnikov.md).
+
 - Schwarzschild, K. (1916). *Über das Gravitationsfeld eines Massenpunktes nach der Einsteinschen Theorie.* Sitzungsber. Preuss. Akad. Wiss., 189–196.
 - Reissner, H. (1916). Ann. Phys. 355, 106; Nordström, G. (1918). Proc. KNAW 20, 1238.
 - Kerr, R. P. (1963). *Gravitational field of a spinning mass as an example of algebraically special metrics.* Phys. Rev. Lett. 11, 237.

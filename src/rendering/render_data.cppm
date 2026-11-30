@@ -122,13 +122,18 @@ export namespace MoleHole
         glm::vec4 TrailGrid{0.0f};
         glm::vec4 TrailGrid2{0.0f}; // x = hash table size of the occupied trail cells
 
-        // Per black hole the part the floats of BlackHoles drop: x = a* - Spin, y = r+ - HorizonRadius (render units)
+        // Per black hole the part the floats of BlackHoles drop: x = a* - Spin, y = r+ - HorizonRadius (render units);
+        // z = 1 when Charge is Bronnikov's magnetic charge (Electrodynamics::Bronnikov), 0 for an electric one
         std::array<glm::vec4, kMaxBlackHoles> HolePrecision{};
 
         std::array<glm::vec4, 8> MeshClusters{};
+
+        // x = 1: photons around Bronnikov holes follow the NED effective metric (spacetime.ned_photons)
+        glm::vec4 SpacetimeOptions{1.0f, 0.0f, 0.0f, 0.0f};
     };
     constexpr std::size_t kObserverVelocityOffset = 3616 + kSphereTableGrowth + 16 * kMaxBlackHoles * kDiskPhaseBins;
-    static_assert(sizeof(RaytraceParamsGpu) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles + 16 * 8);
+    static_assert(sizeof(RaytraceParamsGpu) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles + 16 * 8 + 16);
+    static_assert(offsetof(RaytraceParamsGpu, SpacetimeOptions) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles + 16 * 8);
     static_assert(sizeof(RaytraceParamsGpu) <= 65536);
     static_assert(offsetof(RaytraceParamsGpu, HolePrecision) == kObserverVelocityOffset + 80);
     static_assert(offsetof(RaytraceParamsGpu, MeshClusters) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles);
@@ -176,10 +181,25 @@ export namespace MoleHole
         return static_cast<double>(params.BlackHoles[index].Spin) + static_cast<double>(params.HolePrecision[index].x);
     }
 
+    [[nodiscard]] inline Electrodynamics HoleElectrodynamics(const RaytraceParamsGpu& params, const std::size_t index)
+    {
+        return params.HolePrecision[index].z > 0.5f ? Electrodynamics::Bronnikov : Electrodynamics::Maxwell;
+    }
+
+    // The metric of uploaded hole `index` under params.MetricType, in render units; the one the tracer integrates.
+    [[nodiscard]] inline KerrNewmanParams RenderHoleMetric(const RaytraceParamsGpu& params, const std::size_t index)
+    {
+        const auto& hole = params.BlackHoles[index];
+        auto metric = MakeKerrNewmanParams(params.MetricType, hole.Mass, ExactSpin(params, index), hole.Charge,
+                                           HoleElectrodynamics(params, index));
+        metric.NedPhotons = params.SpacetimeOptions.x > 0.5f;
+        return metric;
+    }
+
     // Holes are uploaded heaviest first: the lensing engines treat index 0 as the primary hole.
     inline void FillSceneData(RaytraceParamsGpu& params, const GPP::Scene& scene, const RenderFrame& frame)
     {
-        struct UploadedHole { BlackHoleGpuData Gpu; float SpinLow; };
+        struct UploadedHole { BlackHoleGpuData Gpu; float SpinLow; float Magnetic; };
         std::vector<UploadedHole> holes;
         for (auto [entity, blackHole, transform] :
              scene.Registry().view<const BlackHoleComponent, const GPP::TransformComponent>().each())
@@ -194,9 +214,10 @@ export namespace MoleHole
             gpu.SpinAxis = EffectiveSpinAxis(blackHole.SpinAxis, BlackHoleSignedSpin(blackHole));
             gpu.Spin = static_cast<float>(metric.SpinParameter);
             const auto spinLow = static_cast<float>(metric.SpinParameter - static_cast<double>(gpu.Spin));
-            gpu.Charge = static_cast<float>(metric.Charge);
+            const bool magnetic = blackHole.ChargeTheory == Electrodynamics::Bronnikov;
+            gpu.Charge = static_cast<float>(magnetic ? metric.MagneticCharge : metric.Charge);
             gpu.MassSolar = static_cast<float>(blackHole.Mass / GPP::Units::kSolarMass);
-            holes.push_back({gpu, spinLow});
+            holes.push_back({gpu, spinLow, magnetic ? 1.0f : 0.0f});
         }
         std::ranges::stable_sort(holes, [](const UploadedHole& a, const UploadedHole& b) { return a.Gpu.MassSolar > b.Gpu.MassSolar; });
         params.NumBlackHoles = static_cast<std::int32_t>(std::min<std::size_t>(holes.size(), kMaxBlackHoles));
@@ -204,7 +225,7 @@ export namespace MoleHole
         {
             const auto index = static_cast<std::size_t>(i);
             params.BlackHoles[index] = holes[index].Gpu;
-            params.HolePrecision[index] = glm::vec4(holes[index].SpinLow, 0.0f, 0.0f, 0.0f);
+            params.HolePrecision[index] = glm::vec4(holes[index].SpinLow, 0.0f, holes[index].Magnetic, 0.0f);
         }
 
         params.NumSpheres = 0;
@@ -253,7 +274,7 @@ export namespace MoleHole
     {
         struct Entry
         {
-            std::array<float, 6> Key{};
+            std::array<float, 8> Key{};
             std::int32_t Metric{-1};
             bool Valid{false};
             HoleMetricResult Result;
@@ -262,17 +283,20 @@ export namespace MoleHole
         int Misses{0}; // recomputations so far
     };
 
-    [[nodiscard]] inline HoleMetricResult ComputeHoleMetric(const RaytraceParamsGpu& params, const BlackHoleGpuData& hole,
-                                                            const double spin)
+    // HorizonRadius is where the tracer stops rays (PhotonCaptureRadius): the horizon, the NED optical boundary of a
+    // horizonless Bronnikov object, or a small numerical radius. Charge stays Bronnikov's magnetic charge for such a
+    // hole (HolePrecision.z tells which), so the result can be filled in again.
+    [[nodiscard]] inline HoleMetricResult ComputeHoleMetric(const RaytraceParamsGpu& params, const std::size_t index)
     {
         HoleMetricResult out;
-        const auto metric = MakeKerrNewmanParams(params.MetricType, hole.Mass, spin, hole.Charge);
+        const auto metric = RenderHoleMetric(params, index);
+        const auto& hole = params.BlackHoles[index];
         const double mass = metric.Mass > 0.0 ? metric.Mass : 1.0;
         const double scaledSpin = metric.SpinParameter / mass;
-        const double horizon = CaptureRadius(metric);
+        const double horizon = PhotonCaptureRadius(metric);
         out.Spin = static_cast<float>(scaledSpin);
         out.SpinLow = static_cast<float>(scaledSpin - static_cast<double>(out.Spin));
-        out.Charge = static_cast<float>(metric.Charge / mass);
+        out.Charge = static_cast<float>((IsBronnikov(metric) ? metric.MagneticCharge : metric.Charge) / mass);
         out.HorizonRadius = static_cast<float>(horizon);
         out.HorizonLow = static_cast<float>(horizon - static_cast<double>(out.HorizonRadius));
         out.IscoRadius = static_cast<float>(ProgradeIscoRadius(metric));
@@ -297,11 +321,11 @@ export namespace MoleHole
             const auto index = static_cast<std::size_t>(i);
             auto& gpu = params.BlackHoles[index];
             auto& entry = cache.Entries[index];
-            const std::array<float, 6> key{gpu.Mass, gpu.Spin, params.HolePrecision[index].x, gpu.Charge, gpu.MassSolar,
-                                           params.DiskAccretionRate};
+            const std::array<float, 8> key{gpu.Mass, gpu.Spin, params.HolePrecision[index].x, gpu.Charge, gpu.MassSolar,
+                                           params.DiskAccretionRate, params.HolePrecision[index].z, params.SpacetimeOptions.x};
             if (!entry.Valid || entry.Metric != params.MetricType || entry.Key != key)
             {
-                entry.Result = ComputeHoleMetric(params, gpu, ExactSpin(params, index));
+                entry.Result = ComputeHoleMetric(params, index);
                 entry.Key = key;
                 entry.Metric = params.MetricType;
                 entry.Valid = true;
@@ -310,7 +334,7 @@ export namespace MoleHole
 
             const auto& result = entry.Result;
             gpu.Spin = result.Spin;
-            params.HolePrecision[index] = glm::vec4(result.SpinLow, result.HorizonLow, 0.0f, 0.0f);
+            params.HolePrecision[index] = glm::vec4(result.SpinLow, result.HorizonLow, params.HolePrecision[index].z, 0.0f);
             gpu.Charge = result.Charge;
             gpu.HorizonRadius = result.HorizonRadius;
             gpu.IscoRadius = result.IscoRadius;
@@ -341,7 +365,7 @@ export namespace MoleHole
             const auto& info = params.DiskInfo[index];
             if (!(gpu.Mass > 0.0f) || !(info.x > 0.0f)) continue;
 
-            const KerrNewmanParams unit{.Mass = 1.0, .SpinParameter = ExactSpin(params, index), .Charge = gpu.Charge};
+            const auto unit = ApplySolution(params.MetricType, 1.0, RenderHoleMetric(params, index));
             const double massKg = static_cast<double>(gpu.MassSolar) * GPP::Units::kSolarMass;
             const double gravitationalTime = GPP::Units::GravitationalRadius(massKg) / GPP::Units::kSpeedOfLight;
             const auto table = BuildDiskPhaseTable(unit, gravitationalTime, static_cast<double>(info.y) / gpu.Mass,
@@ -361,15 +385,19 @@ export namespace MoleHole
         std::vector<std::string> warnings;
         int holes = 0;
         bool naked = false;
+        bool regular = false;
         for (auto [entity, blackHole] : scene.Registry().view<const BlackHoleComponent>().each())
         {
             ++holes;
-            const auto hole = BlackHoleMetric(blackHole);
-            naked = naked || !HasHorizon(MakeKerrNewmanParams(static_cast<std::int32_t>(solution), 1.0, hole.SpinParameter, hole.Charge));
+            const auto metric = ApplySolution(static_cast<std::int32_t>(solution), 1.0, BlackHoleMetric(blackHole));
+            if (HasHorizon(metric)) continue;
+            if (IsBronnikov(metric)) regular = true;
+            else naked = true;
         }
         if (holes > 1)
             warnings.push_back(std::format("{} black holes: only the heaviest is lensed exactly (approximation)", holes));
         if (naked) warnings.emplace_back("Naked singularity: not physical (no horizon, no shadow)");
+        if (regular) warnings.emplace_back("Bronnikov object without a horizon (q* > 1.0554): regular core, no event horizon");
         return warnings;
     }
 
@@ -392,7 +420,7 @@ export namespace MoleHole
         params.ObserverVelocity = glm::vec4(0.0f);
         if (kind == ObserverKind::Zamo || params.NumBlackHoles == 0) return;
         const auto& hole = params.BlackHoles[0];
-        const auto metric = MakeKerrNewmanParams(params.MetricType, hole.Mass, ExactSpin(params, 0), hole.Charge);
+        const auto metric = RenderHoleMetric(params, 0);
         const auto bl = BoyerLindquistRadiusTheta(glm::dvec3(params.CameraPos - hole.Position), glm::dvec3(hole.SpinAxis),
                                                   metric.SpinParameter);
         const auto velocity = ObserverVelocity(metric, kind, bl.x, bl.y, direction);
@@ -425,8 +453,7 @@ export namespace MoleHole
         params.OrbitRadii = glm::vec4(0.0f);
         params.OrbitRadii2 = glm::vec4(0.0f);
         if (!enabled || params.NumBlackHoles == 0) return;
-        const auto& hole = params.BlackHoles[0];
-        const auto m = MakeKerrNewmanParams(params.MetricType, hole.Mass, ExactSpin(params, 0), hole.Charge);
+        const auto m = RenderHoleMetric(params, 0);
         const auto f = [](const double r) { return static_cast<float>(r); };
         params.OrbitRadii = glm::vec4(f(PhotonOrbitRadius(m, OrbitDirection::Prograde)), f(PhotonOrbitRadius(m, OrbitDirection::Retrograde)),
                                       f(MarginallyBoundRadius(m, OrbitDirection::Prograde)),

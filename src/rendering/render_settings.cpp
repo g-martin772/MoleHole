@@ -22,10 +22,18 @@ namespace MoleHole
             registry.Add(Setting("spacetime.solution", &R::Solution, {
                 .Label = "Solution", .Group = "Spacetime",
                 .Tooltip = "Metric of every black hole. Spin a* and charge q* come from each hole's inspector.\n"
+                           "A hole whose charge theory is Bronnikov is Bronnikov's regular black hole under the charged\n"
+                           "solutions (Reissner-Nordstrom, Kerr-Newman) and Schwarzschild under the others.\n"
                            "Only the integrated transport evaluates the full metric.",
                 .Doc = kDoc,
                 .Options = {"Schwarzschild", "Kerr", "ReissnerNordstrom", "KerrNewman"},
                 .OptionLabels = {"Schwarzschild", "Kerr", "Reissner-Nordstrom", "Kerr-Newman"}}));
+            registry.Add(Setting("spacetime.ned_photons", &R::NedPhotons, {
+                .Label = "NED light propagation", .Group = "Spacetime",
+                .Tooltip = "Bronnikov holes only. In nonlinear electrodynamics light follows an effective metric, not\n"
+                           "the null geodesics of the spacetime: the shadow is larger and rays end where the effective\n"
+                           "light cone degenerates. Off: null geodesics of the metric, for comparison.",
+                .Doc = kDoc, .VisibleWhen = "transport.mode>=2"}));
 
             registry.Add(Setting("transport.mode", &R::TransportMode, {
                 .Label = "Ray transport", .Group = "Transport",

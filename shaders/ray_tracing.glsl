@@ -721,7 +721,8 @@ vec3 rk4RayMarching(vec3 rayOrigin, vec3 rayDirection, out vec3 hitPoint, out bo
         bool orbitOverlay = traceOrbitOverlay();
         if (orbitOverlay && crossed) colorValue += orbitRingColor(float(rCross)) * alpha;
         if (traceDebugMode() == 4 || orbitOverlay) {
-            real rErgo = st.M + sqrt(max(st.M * st.M - st.a * st.a * ct * ct - st.Q * st.Q, real(0.0)));
+            // Bronnikov is static: no ergoregion outside its horizon
+            real rErgo = st.g > real(0.0) ? real(0.0) : st.M + sqrt(max(st.M * st.M - st.a * st.a * ct * ct - st.Q * st.Q, real(0.0)));
             if (r < rErgo) ergoPath += float(h);
         }
         if (traceDebugMode() == 4) {

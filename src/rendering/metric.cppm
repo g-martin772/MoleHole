@@ -3,12 +3,19 @@ export module MoleHole:Rendering.Metric;
 import std;
 import GPP;
 
-// Characteristic radii of the Kerr–Newman family in Boyer–Lindquist coordinates (G = c = 1).
-// Schwarzschild (a = Q = 0), Kerr (Q = 0) and Reissner–Nordström (a = 0) are special cases, so the
-// renderer only ever deals with one metric. Background and sources: docs/notes/metric_rendering.md
+// Characteristic radii of the Kerr–Newman family in Boyer–Lindquist coordinates (G = c = 1), and of Bronnikov's
+// regular magnetic black hole. Schwarzschild (a = Q = 0), Kerr (Q = 0) and Reissner–Nordström (a = 0) are special
+// cases of Kerr–Newman. Bronnikov (2001) is static and spherically symmetric, Schwarzschild with a mass function m(r);
+// it is written as Kerr–Newman with M replaced by m(r) in Δ, so every Carter-form expression carries over with a = 0.
+// Background and sources: docs/notes/metric_rendering.md, docs/notes/bronnikov.md
 export namespace MoleHole
 {
     enum class MetricKind : std::int32_t { Schwarzschild = 0, Kerr = 1, ReissnerNordstrom = 2, KerrNewman = 3 };
+
+    // What the charge q* of a hole is. Maxwell: an electric charge, Kerr–Newman family. Bronnikov: a magnetic
+    // monopole in Bronnikov's nonlinear electrodynamics (NED), L(F) = F sech²(a (F/2)^¼), which makes the hole regular
+    // (no singularity) and static: spin does not enter, as there is no exact rotating solution.
+    enum class Electrodynamics : std::int32_t { Maxwell = 0, Bronnikov = 1 };
 
     // Thorne (1974) limit: the spin disk accretion can bring a hole to, and the edge of the default spin range.
     constexpr double kMaxHorizonParameter = 0.998;
@@ -18,33 +25,210 @@ export namespace MoleHole
     constexpr double kExtremalHorizonParameter = 1.0 - kMinExtremalGap;
     // Radius (in M) the integrator treats as captured when there is no horizon; numerical, not physical.
     constexpr double kNakedCaptureRadiusM = 0.05;
+    // Bronnikov without a horizon has a regular (de Sitter-like) core: rays pass through it. Only rays aimed at r = 0
+    // to within this radius (in M), where spherical coordinates are singular, are stopped. Numerical, not physical.
+    constexpr double kRegularCoreRadiusM = 1e-3;
+    // Bronnikov's charge g/M at which the two horizons merge (r = 0.8712 M); above it there is no horizon.
+    constexpr double kBronnikovExtremalCharge = 1.055394793925143;
+    // s = g² / (2 M r) at which the NED effective light cone degenerates (h = 0, see NedAngularFactor).
+    constexpr double kNedOpticalBoundaryS = 0.8860754090958127;
 
     struct KerrNewmanParams
     {
         double Mass{1.0};
         double SpinParameter{0.0}; // a = J / M, in units of length, >= 0 (the sign of the spin flips the spin axis)
-        double Charge{0.0};        // geometrized charge |Q|
+        double Charge{0.0};        // geometrized electric charge |Q|
+        // Bronnikov: geometrized magnetic charge g. Non-zero only with SpinParameter = Charge = 0; the metric is then
+        // f(r) = 1 - 2 m(r) / r with m(r) = M (1 - tanh(g² / (2 M r))).
+        double MagneticCharge{0.0};
+        // Light in NED does not follow null geodesics of the metric but of an effective (Novello) metric. true: the
+        // effective metric (physical); false: null geodesics of g, for comparison. Only matters with MagneticCharge.
+        bool NedPhotons{true};
     };
+
+    [[nodiscard]] inline bool IsBronnikov(const KerrNewmanParams& p) { return p.MagneticCharge > 0.0 && p.Mass > 0.0; }
 
     // `spin` and `charge` are the dimensionless BlackHoleComponent fields a/M and Q/M. The metric type zeroes the
     // parameters it does not model. Nothing is clamped: a² + Q² > M² is a naked singularity (HasHorizon is false).
     // Only |a| and |Q| enter the metric; a negative spin is handled by reversing the spin axis (BlackHoleSignedSpin).
+    // A Bronnikov charge is kept by the charged metric types (Reissner–Nordström, Kerr–Newman); the spin is dropped.
     [[nodiscard]] inline KerrNewmanParams MakeKerrNewmanParams(const std::int32_t metricType, const double mass,
-                                                                const double spin, const double charge)
+                                                                const double spin, const double charge,
+                                                                const Electrodynamics electrodynamics = Electrodynamics::Maxwell)
     {
         const auto kind = static_cast<MetricKind>(metricType);
         const bool rotating = kind == MetricKind::Kerr || kind == MetricKind::KerrNewman;
         const bool charged = kind == MetricKind::ReissnerNordstrom || kind == MetricKind::KerrNewman;
+        const double m = std::max(mass, 0.0);
+        if (electrodynamics == Electrodynamics::Bronnikov)
+        {
+            return KerrNewmanParams{.Mass = m, .MagneticCharge = charged ? std::abs(charge) * m : 0.0};
+        }
 
         // a* = 1 exactly is the degenerate limit (ISCO on the horizon); the closest the metric resolves is used instead
         double a = rotating ? std::abs(spin) : 0.0;
         if (a > kExtremalHorizonParameter && a <= 1.0) a = kExtremalHorizonParameter;
 
-        const double m = std::max(mass, 0.0);
         return KerrNewmanParams{.Mass = m, .SpinParameter = a * m, .Charge = charged ? std::abs(charge) * m : 0.0};
     }
 
+    // A hole's full parameters (`unit`, Mass = 1, as BlackHoleMetric gives them) under the render setting
+    // spacetime.solution, scaled to `mass`.
+    [[nodiscard]] inline KerrNewmanParams ApplySolution(const std::int32_t metricType, const double mass,
+                                                        const KerrNewmanParams& unit)
+    {
+        const double m = unit.Mass > 0.0 ? unit.Mass : 1.0;
+        const bool magnetic = unit.MagneticCharge > 0.0;
+        auto out = MakeKerrNewmanParams(metricType, mass, unit.SpinParameter / m, (magnetic ? unit.MagneticCharge : unit.Charge) / m,
+                                        magnetic ? Electrodynamics::Bronnikov : Electrodynamics::Maxwell);
+        out.NedPhotons = unit.NedPhotons;
+        return out;
+    }
+
+    // The mass function of Δ = r² - 2 m(r) r + a² + Q² and its first two derivatives: m = M for Kerr–Newman.
+    struct MassFunctionValue
+    {
+        double M{0.0}, DM{0.0}, D2M{0.0};
+    };
+
+    // Bronnikov: m = M (1 - tanh s), s = g² / (2 M r). Written with e = exp(-2s): 1 - tanh s = 2e / (1 + e) and
+    // sech² s = 4e / (1 + e)², which keep their relative precision in the core, where m falls off as e.
+    [[nodiscard]] inline MassFunctionValue MassFunction(const KerrNewmanParams& p, const double r)
+    {
+        if (!IsBronnikov(p)) return {p.Mass, 0.0, 0.0};
+        if (!(r > 0.0)) return {0.0, 0.0, 0.0};
+        const double s = p.MagneticCharge * p.MagneticCharge / (2.0 * p.Mass * r);
+        const double e = std::exp(-2.0 * s);
+        const double t = (1.0 - e) / (1.0 + e);
+        const double sech2 = 4.0 * e / ((1.0 + e) * (1.0 + e));
+        return MassFunctionValue{
+            .M = p.Mass * 2.0 * e / (1.0 + e),
+            .DM = p.Mass * s * sech2 / r,
+            .D2M = -2.0 * p.Mass * s * sech2 * (1.0 - s * t) / (r * r),
+        };
+    }
+
+    // f(r) = -g_tt = 1/g_rr of a static, spherically symmetric hole (a = 0) and its derivatives: Δ / r².
+    struct LapseValue
+    {
+        double F{1.0}, DF{0.0}, D2F{0.0};
+    };
+
+    [[nodiscard]] inline LapseValue StaticLapse(const KerrNewmanParams& p, const double r)
+    {
+        const auto m = MassFunction(p, r);
+        const double q2 = p.Charge * p.Charge;
+        return LapseValue{
+            .F = 1.0 - 2.0 * m.M / r + q2 / (r * r),
+            .DF = 2.0 * m.M / (r * r) - 2.0 * m.DM / r - 2.0 * q2 / (r * r * r),
+            .D2F = -4.0 * m.M / (r * r * r) + 4.0 * m.DM / (r * r) - 2.0 * m.D2M / r + 6.0 * q2 / (r * r * r * r),
+        };
+    }
+
+    // Photon propagation in Bronnikov's NED (Novello et al. 2000): light follows null geodesics of the effective metric
+    // g_eff^μν = L_F g^μν - 4 L_FF F^μ_α F^αν. For the radial magnetic field it is g^μν with the angular part scaled
+    // by h = Φ / L_F, Φ = L_F + 2 F L_FF; with s = g² / (2 M r) and T = tanh s,
+    //   h = 1 + s (3 s T² - s - 5 T) / (2 (2 - s T)),
+    // 1 for Maxwell and far away (1 - 3s²/2), 0 at s = kNedOpticalBoundaryS. Inside that radius the effective light
+    // cone is degenerate and geometric optics does not apply; rays reaching it are absorbed.
+    struct NedOpticsValue
+    {
+        double H{1.0}, DH{0.0}; // h and dh/dr
+    };
+
+    [[nodiscard]] inline bool UsesNedOptics(const KerrNewmanParams& p) { return IsBronnikov(p) && p.NedPhotons; }
+
+    [[nodiscard]] inline NedOpticsValue NedAngularFactor(const KerrNewmanParams& p, const double r)
+    {
+        if (!UsesNedOptics(p) || !(r > 0.0)) return {};
+        const double s = p.MagneticCharge * p.MagneticCharge / (2.0 * p.Mass * r);
+        const double t = std::tanh(s);
+        const double sech2 = 1.0 - t * t;
+        const double n = s * (3.0 * s * t * t - s - 5.0 * t);
+        const double d = 2.0 * (2.0 - s * t);
+        const double dn = (3.0 * s * t * t - s - 5.0 * t) + s * (3.0 * t * t + 6.0 * s * t * sech2 - 1.0 - 5.0 * sech2);
+        const double dd = -2.0 * (t + s * sech2);
+        const double dhds = (dn * d - n * dd) / (d * d);
+        return NedOpticsValue{.H = 1.0 + n / d, .DH = -dhds * s / r};
+    }
+
+    // Radius where the NED effective light cone degenerates (h = 0); 0 when light follows the metric.
+    [[nodiscard]] inline double NedOpticalBoundaryRadius(const KerrNewmanParams& p)
+    {
+        if (!UsesNedOptics(p)) return 0.0;
+        return p.MagneticCharge * p.MagneticCharge / (2.0 * p.Mass * kNedOpticalBoundaryS);
+    }
+
+    // Horizons of Bronnikov's hole: the roots of x f(x) = x - 4e / (1 + e), e = exp(-b / x), x = r / M, b = (g / M)².
+    // That function is positive near 0 and at 2 with a single minimum in between; it is negative there exactly when
+    // there are horizons (g < kBronnikovExtremalCharge M).
+    struct BronnikovHorizons
+    {
+        bool Exists{false};
+        double Outer{0.0}, Inner{0.0}; // in units of the caller's mass
+    };
+
+    [[nodiscard]] inline BronnikovHorizons SolveBronnikovHorizons(const KerrNewmanParams& p)
+    {
+        if (!IsBronnikov(p)) return {};
+        const double b = (p.MagneticCharge / p.Mass) * (p.MagneticCharge / p.Mass);
+        const auto shape = [b](const double x)
+        {
+            const double e = std::exp(-b / x);
+            return x - 4.0 * e / (1.0 + e);
+        };
+
+        // Minimum: log-spaced samples, then golden section around the best one
+        constexpr int kSamples = 2048;
+        const double lo = std::max(1e-6 * b, 1e-300);
+        const double ratio = std::log(2.0 / lo);
+        const auto sample = [&](const int i) { return lo * std::exp(ratio * static_cast<double>(i) / kSamples); };
+        int best = 0;
+        double bestValue = shape(sample(0));
+        for (int i = 1; i <= kSamples; ++i)
+        {
+            const double value = shape(sample(i));
+            if (value < bestValue)
+            {
+                best = i;
+                bestValue = value;
+            }
+        }
+        double a = sample(std::max(best - 1, 0));
+        double c = sample(std::min(best + 1, kSamples));
+        constexpr double kInvPhi = 0.6180339887498949;
+        for (int i = 0; i < 200 && c - a > 1e-16 * c; ++i)
+        {
+            const double x1 = c - kInvPhi * (c - a);
+            const double x2 = a + kInvPhi * (c - a);
+            if (shape(x1) < shape(x2)) c = x2;
+            else a = x1;
+        }
+        const double xMin = 0.5 * (a + c);
+        if (!(shape(xMin) <= 0.0)) return {};
+
+        // Outer root on [xMin, 2], inner root on (0, xMin], the latter bisected in log x as it can be tiny for small g
+        double outerLo = xMin, outerHi = 2.0;
+        for (int i = 0; i < 200 && outerHi - outerLo > 1e-16 * outerHi; ++i)
+        {
+            const double mid = 0.5 * (outerLo + outerHi);
+            if (shape(mid) > 0.0) outerHi = mid;
+            else outerLo = mid;
+        }
+        double innerLo = std::max(1e-300, xMin * 1e-12), innerHi = xMin;
+        while (shape(innerLo) <= 0.0 && innerLo > 1e-300) innerLo *= 1e-12;
+        for (int i = 0; i < 400 && innerHi - innerLo > 1e-16 * innerHi; ++i)
+        {
+            const double mid = std::sqrt(innerLo * innerHi);
+            if (shape(mid) > 0.0) innerLo = mid;
+            else innerHi = mid;
+        }
+        return BronnikovHorizons{.Exists = true, .Outer = 0.5 * (outerLo + outerHi) * p.Mass,
+                                 .Inner = 0.5 * (innerLo + innerHi) * p.Mass};
+    }
+
     // M² - a² - Q², written so that it keeps its relative precision for near-extremal holes, where it is tiny.
+    // Kerr–Newman only; Bronnikov's horizons have no closed form (SolveBronnikovHorizons).
     [[nodiscard]] inline double HorizonDiscriminant(const KerrNewmanParams& p)
     {
         return (p.Mass - p.SpinParameter) * (p.Mass + p.SpinParameter) - p.Charge * p.Charge;
@@ -52,39 +236,59 @@ export namespace MoleHole
 
     [[nodiscard]] inline bool HasHorizon(const KerrNewmanParams& p)
     {
+        if (IsBronnikov(p)) return SolveBronnikovHorizons(p).Exists;
         return HorizonDiscriminant(p) >= -1e-12 * p.Mass * p.Mass;
     }
 
-    // Larger root of Δ = 0; 0 for a naked singularity (no horizon).
+    // Larger root of Δ = 0; 0 without a horizon (naked singularity, or Bronnikov's horizonless regular object).
     [[nodiscard]] inline double OuterHorizonRadius(const KerrNewmanParams& p)
     {
+        if (IsBronnikov(p)) return SolveBronnikovHorizons(p).Outer;
         if (!HasHorizon(p)) return 0.0;
         return p.Mass + std::sqrt(std::max(HorizonDiscriminant(p), 0.0));
     }
 
     [[nodiscard]] inline double InnerHorizonRadius(const KerrNewmanParams& p)
     {
+        if (IsBronnikov(p)) return SolveBronnikovHorizons(p).Inner;
         if (!HasHorizon(p)) return 0.0;
         return p.Mass - std::sqrt(std::max(HorizonDiscriminant(p), 0.0));
     }
 
     // Δ = r² - 2Mr + a² + Q². With a horizon it is evaluated in the factored form (r - r+)(r - r-): the expanded
     // form loses all precision close to the horizon of a near-extremal hole, where Δ is far below its terms.
+    // Bronnikov: r² - 2 m(r) r, expanded (it does not factor).
     [[nodiscard]] inline double HorizonDelta(const KerrNewmanParams& p, const double r)
     {
+        if (IsBronnikov(p)) return r * r - 2.0 * MassFunction(p, r).M * r;
         if (!HasHorizon(p)) return r * r - 2.0 * p.Mass * r + p.SpinParameter * p.SpinParameter + p.Charge * p.Charge;
         return (r - OuterHorizonRadius(p)) * (r - InnerHorizonRadius(p));
     }
 
-    // Radius inside which the integrators stop a ray: the horizon, or a small numerical radius around a naked singularity.
+    // Radius inside which the integrators stop a ray: the horizon, or a small numerical radius around a naked
+    // singularity or into the regular core of a horizonless Bronnikov object.
     [[nodiscard]] inline double CaptureRadius(const KerrNewmanParams& p)
     {
+        if (IsBronnikov(p))
+        {
+            const auto horizons = SolveBronnikovHorizons(p);
+            return horizons.Exists ? horizons.Outer : kRegularCoreRadiusM * p.Mass;
+        }
         return HasHorizon(p) ? OuterHorizonRadius(p) : kNakedCaptureRadiusM * p.Mass;
     }
 
-    // Static limit: inside it no observer can stay at rest relative to the distant stars.
+    // Where camera rays end: CaptureRadius, or further out the NED optical boundary (only outside the horizon when
+    // Bronnikov's object has none).
+    [[nodiscard]] inline double PhotonCaptureRadius(const KerrNewmanParams& p)
+    {
+        return std::max(CaptureRadius(p), NedOpticalBoundaryRadius(p));
+    }
+
+    // Static limit: inside it no observer can stay at rest relative to the distant stars. Bronnikov is static, so it
+    // is the horizon.
     [[nodiscard]] inline double ErgosphereRadius(const KerrNewmanParams& p, const double theta)
     {
+        if (IsBronnikov(p)) return OuterHorizonRadius(p);
         const double m = p.Mass;
         const double ac = p.SpinParameter * std::cos(theta);
         return m + std::sqrt(std::max((m - ac) * (m + ac) - p.Charge * p.Charge, 0.0));
@@ -98,11 +302,12 @@ export namespace MoleHole
 
     [[nodiscard]] inline EquatorialMetric EvaluateEquatorialMetric(const KerrNewmanParams& p, const double r)
     {
-        const double m = p.Mass;
+        // g_tt = -(1 - f) with f = (2 m(r) r - Q²) / r²; m(r) = M for Kerr–Newman
+        const auto m = MassFunction(p, r);
         const double a = p.SpinParameter;
         const double q = p.Charge;
-        const double f = (2.0 * m * r - q * q) / (r * r);
-        const double df = (2.0 * q * q - 2.0 * m * r) / (r * r * r);
+        const double f = (2.0 * m.M * r - q * q) / (r * r);
+        const double df = 2.0 * m.DM / r + (2.0 * q * q - 2.0 * m.M * r) / (r * r * r);
         return EquatorialMetric{
             .Gtt = -(1.0 - f),
             .Gtphi = -a * f,
@@ -159,7 +364,10 @@ export namespace MoleHole
     }
 
     // Charged holes have no closed forms like these; they take the general path through the equatorial metric.
-    [[nodiscard]] inline bool UsesKerrClosedForms(const KerrNewmanParams& p) { return p.Charge == 0.0 && p.Mass > 0.0; }
+    [[nodiscard]] inline bool UsesKerrClosedForms(const KerrNewmanParams& p)
+    {
+        return p.Charge == 0.0 && p.Mass > 0.0 && !IsBronnikov(p);
+    }
 
     // Angular velocity dφ/dt of a circular equatorial geodesic at Boyer–Lindquist radius r.
     // Reduces to ±1 / (r^{3/2} / √M ± a) for Kerr.
@@ -299,6 +507,51 @@ export namespace MoleHole
         return 0.5 * (lo + hi);
     }
 
+    // Outermost circular light ring of a static hole (a = 0): the outermost maximum of W(r) = f h / r², with h the
+    // NED factor when light follows the effective metric (UsesNedOptics) and 1 otherwise. A photon of impact parameter
+    // b = L / E turns where 1 / b² = W, so b_c = 1 / √W there is the radius of the shadow seen from far away.
+    // Found walking inwards from 12 M, so the inner (stable) light ring a horizonless Bronnikov object may have is not
+    // reported. NaN where there is none.
+    struct LightRing
+    {
+        double Radius{std::numeric_limits<double>::quiet_NaN()};
+        double ImpactParameter{std::numeric_limits<double>::quiet_NaN()};
+    };
+
+    [[nodiscard]] inline LightRing StaticLightRing(const KerrNewmanParams& p)
+    {
+        if (p.Mass <= 0.0) return {};
+        const auto w = [&](const double r) { return StaticLapse(p, r).F * NedAngularFactor(p, r).H / (r * r); };
+        const double top = 12.0 * p.Mass;
+        const double floor = std::max(PhotonCaptureRadius(p), 1e-3 * p.Mass) * (1.0 + 1e-9);
+        constexpr int kSamples = 8192;
+        const auto radius = [&](const int i) { return top * std::pow(floor / top, static_cast<double>(i) / kSamples); };
+        double previous = w(radius(0));
+        for (int i = 1; i <= kSamples; ++i)
+        {
+            const double value = w(radius(i));
+            if (value < previous && i >= 2)
+            {
+                double lo = radius(i);
+                double hi = radius(i - 2);
+                constexpr double kInvPhi = 0.6180339887498949;
+                for (int k = 0; k < 200 && hi - lo > 1e-15 * hi; ++k)
+                {
+                    const double x1 = hi - kInvPhi * (hi - lo);
+                    const double x2 = lo + kInvPhi * (hi - lo);
+                    if (w(x1) > w(x2)) hi = x2;
+                    else lo = x1;
+                }
+                const double r = 0.5 * (lo + hi);
+                const double peak = w(r);
+                if (!(peak > 0.0)) return {};
+                return LightRing{.Radius = r, .ImpactParameter = 1.0 / std::sqrt(peak)};
+            }
+            previous = value;
+        }
+        return {};
+    }
+
     // Circular photon orbit in the equatorial plane: where circular orbits stop being timelike. Every circular
     // orbit further out is timelike, every one further in (down to the horizon) is spacelike.
     // Kerr: 2M (1 + cos(2/3 arccos(∓a/M))) (BPT eq. 2.18); Reissner–Nordström: (3M + √(9M² − 8Q²)) / 2.
@@ -310,6 +563,13 @@ export namespace MoleHole
             const double spin = p.SpinParameter / p.Mass;
             const double sign = direction == OrbitDirection::Prograde ? -1.0 : 1.0;
             return 2.0 * p.Mass * (1.0 + std::cos(2.0 / 3.0 * std::acos(sign * spin)));
+        }
+        if (IsBronnikov(p))
+        {
+            // Orbits of the metric, whatever light does; there are none once the hole is far enough past extremal
+            auto metricOnly = p;
+            metricOnly.NedPhotons = false;
+            return StaticLightRing(metricOnly).Radius;
         }
         return BisectBoundary(CaptureRadius(p), 12.0 * p.Mass,
                               [&](const double r) { return CircularOrbitNorm(p, r, direction) > 0.0; });
@@ -414,7 +674,8 @@ export namespace MoleHole
         constexpr double kC = kSpeedOfLight;
 
         // Shape in units of M (dimensionless), scaled back to the caller's units at the end.
-        const KerrNewmanParams unit{.Mass = 1.0, .SpinParameter = p.SpinParameter / p.Mass, .Charge = p.Charge / p.Mass};
+        const KerrNewmanParams unit{.Mass = 1.0, .SpinParameter = p.SpinParameter / p.Mass, .Charge = p.Charge / p.Mass,
+                                    .MagneticCharge = p.MagneticCharge / p.Mass, .NedPhotons = p.NedPhotons};
         const double rIn = ProgradeIscoRadius(unit);
         const double rOut = std::max(outerRadius / p.Mass, rIn * 1.01);
         std::array<double, kDiskProfileSamples> radii{};

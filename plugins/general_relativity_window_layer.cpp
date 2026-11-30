@@ -112,6 +112,31 @@ namespace
             m_Formulas.Draw(*m_Latex, device, *m_UploadPool, device->GetGraphicsQueue(),
                            BuildMetricLatex(static_cast<int>(m_RenderSettings->Effective().Solution)));
 
+            ImGui::Spacing();
+            ImGui::Separator();
+            if (ImGui::CollapsingHeader("Bronnikov regular black hole"))
+            {
+                ImGui::TextWrapped(
+                    "A hole whose 'Charge theory' is Bronnikov carries a magnetic charge q* in nonlinear "
+                    "electrodynamics (Bronnikov 2001). Under the charged solutions (Reissner-Nordstrom, Kerr-Newman) it "
+                    "is static and regular: f(r) = 1 - 2 m(r) / r with the mass function below. It has two horizons "
+                    "for q* < %.4f and none above, where light passes through its core.", kBronnikovExtremalCharge);
+                m_BronnikovFormula.Draw(*m_Latex, device, *m_UploadPool, device->GetGraphicsQueue(),
+                                        "$m(r) = M\\left(1 - \\tanh\\frac{q^2}{2 M r}\\right), \\quad "
+                                        "h = 1 + \\frac{s (3 s T^2 - s - 5 T)}{2 (2 - s T)}$");
+                ImGui::TextWrapped(
+                    "Light follows the effective metric of the theory: the angular part of the photon Hamiltonian is "
+                    "scaled by h (s = q^2 / 2Mr, T = tanh s). Where h reaches 0 the effective light cone degenerates "
+                    "and rays are absorbed.");
+                bool ned = m_RenderSettings->Effective().NedPhotons;
+                if (ImGui::Checkbox("NED light propagation", &ned))
+                {
+                    auto edited = m_RenderSettings->Profiles().SettingsFor(context);
+                    edited.NedPhotons = ned;
+                    m_RenderSettings->Edit(context, edited);
+                }
+            }
+
             ImGui::End();
         }
 
@@ -122,6 +147,7 @@ namespace
         std::shared_ptr<RenderSettingsService> m_RenderSettings;
         std::unique_ptr<VulkanCommandPool> m_UploadPool;
         LatexFormulaView m_Formulas;
+        LatexFormulaView m_BronnikovFormula;
     };
 }
 

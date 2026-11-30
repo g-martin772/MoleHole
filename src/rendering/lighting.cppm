@@ -90,7 +90,7 @@ export namespace MoleHole
     {
         struct Entry
         {
-            std::array<double, 5> Key{};
+            std::array<double, 6> Key{};
             double Efficiency{0.0};
             double PeakTemperatureK{0.0};
             double InnerRadiusG{0.0};
@@ -109,10 +109,11 @@ export namespace MoleHole
         DiskLightInfo out;
         using namespace GPP::Units;
         const auto physical = BlackHoleMetric(hole);
-        const auto metric = MakeKerrNewmanParams(static_cast<std::int32_t>(settings.Solution), 1.0, physical.SpinParameter, physical.Charge);
-        if (hole.Mass <= 0.0 || settings.DiskAccretionRate <= 0.0 || !HasHorizon(metric)) return out;
+        const auto metric = ApplySolution(static_cast<std::int32_t>(settings.Solution), 1.0, physical);
+        // A naked singularity has no disk; Bronnikov's horizonless object does (its gas orbits a regular core)
+        if (hole.Mass <= 0.0 || settings.DiskAccretionRate <= 0.0 || (!HasHorizon(metric) && !IsBronnikov(metric))) return out;
 
-        const std::array<double, 5> key{hole.Mass, metric.SpinParameter, metric.Charge,
+        const std::array<double, 6> key{hole.Mass, metric.SpinParameter, metric.Charge, metric.MagneticCharge,
                                         static_cast<double>(settings.DiskAccretionRate),
                                         static_cast<double>(settings.Solution)};
         auto& entry = cache.Hole;
