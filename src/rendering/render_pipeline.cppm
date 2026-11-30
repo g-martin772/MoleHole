@@ -72,6 +72,11 @@ export namespace MoleHole
         std::shared_ptr<GPP::VulkanImage> BlackbodyLut;
         std::shared_ptr<GPP::VulkanImage> HrDiagramLut;
         std::shared_ptr<GPP::VulkanImage> Skybox;
+        // The second sky of wormhole scenes (WormholeSecondSky), bound at 4; loaded on demand. The previous one is kept
+        // until the next switch, so frames still in flight never sample a freed image.
+        std::shared_ptr<GPP::VulkanImage> SkyboxSecond;
+        std::shared_ptr<GPP::VulkanImage> SkyboxSecondRetired;
+        std::string SkyboxSecondPath;
         std::shared_ptr<GPP::VulkanImage> DummyWhiteTexture;
         std::shared_ptr<GPP::TextureCache> Textures; // body maps (equirectangular), hot reloaded
 

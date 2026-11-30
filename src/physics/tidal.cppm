@@ -4,6 +4,7 @@ import std;
 import :Rendering.Metric;
 import :Physics.Geodesic;
 import :Physics.Observer;
+import :Physics.Wormhole;
 
 // The tidal tensor E_ij = R_(i u j u) of the Kerr–Newman family (and Bronnikov's regular hole) for any observer, G = c = 1, Boyer–Lindquist
 // coordinates. Geodesic deviation: d²ξ^i/dτ² = -E^i_j ξ^j, so a negative eigenvalue stretches and a positive one
@@ -217,6 +218,49 @@ export namespace MoleHole
             }
         }
         return ContractTidal(CarterFrameRiemann(p, r, theta), frame);
+    }
+
+    // ---- Wormhole ------------------------------------------------------------------------------------------------------
+    // Riemann tensor of the Dneg wormhole (src/physics/wormhole.cppm), ds² = -dt² + dℓ² + r(ℓ)² dΩ², in the static
+    // orthonormal frame (t̂, ℓ̂, θ̂, φ̂), in 1 / (length unit of p)²:
+    //   R_ℓ̂θ̂ℓ̂θ̂ = R_ℓ̂φ̂ℓ̂φ̂ = -r''/r,  R_θ̂φ̂θ̂φ̂ = (1 - r'²)/r²,  every component with t̂ = 0.
+    // g_tt = -1, so a static observer falls freely and feels no tidal force at all; only motion does.
+    [[nodiscard]] inline FrameRiemann WormholeFrameRiemann(const WormholeParams& p, const double ell)
+    {
+        const auto shape = WormholeRadius(p, ell);
+        FrameRiemann riemann{};
+        const auto set = [&](const std::size_t a, const std::size_t b, const double value)
+        {
+            riemann[a][b][a][b] = value;
+            riemann[b][a][b][a] = value;
+            riemann[a][b][b][a] = -value;
+            riemann[b][a][a][b] = -value;
+        };
+        set(1, 2, -shape.D2R / shape.R);
+        set(1, 3, -shape.D2R / shape.R);
+        set(2, 3, (1.0 - shape.DR * shape.DR) / (shape.R * shape.R));
+        return riemann;
+    }
+
+    // Tidal tensor of an observer moving with `velocity` (units of c, along ℓ̂ θ̂ φ̂, ℓ̂ towards +ℓ) through the
+    // static frame at ℓ, along its boosted axes. For radial motion it is diag(0, -γ²v² r''/r, -γ²v² r''/r): the
+    // transverse stretch of Morris & Thorne (1988), eq. 49, with b(r) = r (1 - r'²). Times c² it is in s⁻² when the
+    // lengths of p are in metres (WormholeTidalTensorSi).
+    [[nodiscard]] inline Matrix3 WormholeTidalTensor(const WormholeParams& p, const double ell, const Vector3& velocity)
+    {
+        return ContractTidal(WormholeFrameRiemann(p, ell), BoostMatrix(velocity));
+    }
+
+    [[nodiscard]] inline Matrix3 WormholeTidalTensorSi(const WormholeParams& metres, const double ell, const Vector3& velocity,
+                                                       const double speedOfLightMs)
+    {
+        // The lengths are already metres: only c² converts 1/m² to s⁻²
+        auto tensor = WormholeTidalTensor(metres, ell, velocity);
+        for (auto& row : tensor)
+        {
+            for (auto& value : row) value *= speedOfLightMs * speedOfLightMs;
+        }
+        return tensor;
     }
 
     // Tidal tensor along a timelike geodesic, in the boosted ZAMO axes of its momentary velocity (ZamoVelocity).

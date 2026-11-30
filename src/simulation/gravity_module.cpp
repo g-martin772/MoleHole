@@ -1,6 +1,7 @@
 module MoleHole;
 
 import :Simulation.Gravity;
+import :Simulation.TidalTorque;
 import std;
 import GPP;
 import glm;
@@ -56,12 +57,15 @@ namespace MoleHole
         {
             sources.push_back({transform.Position, blackHole.Mass});
         }
+        const std::size_t holeCount = sources.size();
         for (auto [entity, body, transform] :
              scene.Registry().view<const GPP::RigidBodyComponent, const GPP::TransformComponent>().each())
         {
             if (body.Type != GPP::RigidBodyType::Dynamic || scene.Registry().all_of<GeodesicBodyComponent>(entity)) continue;
             sources.push_back({transform.Position, body.Mass});
         }
+        // The tidal tensor takes the black holes relativistically (RigidBodyTidalTensor), the rest from these
+        const std::span<const GravitySource> otherMasses(sources.begin() + static_cast<std::ptrdiff_t>(holeCount), sources.end());
 
         const double multiplier = m_GravityMultiplier.load(std::memory_order_relaxed);
         const auto precision = m_Precision.load(std::memory_order_relaxed);
@@ -96,7 +100,45 @@ namespace MoleHole
             dynamic->addForce(physx::PxVec3(static_cast<float>(accelerationMs2.x), static_cast<float>(accelerationMs2.y),
                                             static_cast<float>(accelerationMs2.z)),
                               physx::PxForceMode::eACCELERATION);
+
+            ApplyTidalTorque(scene, entity, *dynamic, transform.Position, otherMasses, multiplier * body.GravityScale);
         }
+    }
+
+    // Gravity-gradient torque (docs/notes/tidal_forces.md §6). PhysX's mass-space inertia and centre-of-mass frame give
+    // the principal moments and axes; the result goes in as an angular acceleration (moments of large bodies overflow
+    // floats, their ratios to the mass do not).
+    void GravitySimulationModule::ApplyTidalTorque(const GPP::Scene& scene, const entt::entity entity, physx::PxRigidDynamic& dynamic,
+                                                   const glm::dvec3& positionM, const std::span<const GravitySource> otherMasses,
+                                                   const double strength)
+    {
+        double scale = strength;
+        if (const auto* response = scene.Registry().try_get<const TidalResponseComponent>(entity))
+        {
+            if (!response->Torque) return;
+            scale *= response->Scale;
+        }
+        if (!(scale != 0.0)) return;
+
+        const auto inertia = dynamic.getMassSpaceInertiaTensor();
+        const double mass = dynamic.getMass();
+        if (!(mass > 0.0)) return;
+        const glm::dvec3 momentsPerMass(inertia.x / mass, inertia.y / mass, inertia.z / mass);
+        // Isotropic bodies (spheres) feel no torque
+        const double spread = std::max({momentsPerMass.x, momentsPerMass.y, momentsPerMass.z})
+                              - std::min({momentsPerMass.x, momentsPerMass.y, momentsPerMass.z});
+        if (!(spread > 1e-9 * momentsPerMass.x)) return;
+
+        const physx::PxQuat q = dynamic.getGlobalPose().q * dynamic.getCMassLocalPose().q;
+        const glm::dmat3 axes = glm::dmat3(glm::mat3_cast(glm::quat(q.w, q.x, q.y, q.z)));
+        const auto linear = dynamic.getLinearVelocity();
+        const glm::dvec3 velocityMs(linear.x, linear.y, linear.z);
+
+        const auto tidal = RigidBodyTidalTensor(scene, otherMasses, positionM, velocityMs, scale);
+        const glm::dvec3 angular = GravityGradientAngularAcceleration(tidal, axes, momentsPerMass);
+        if (!std::isfinite(angular.x) || !std::isfinite(angular.y) || !std::isfinite(angular.z)) return;
+        dynamic.addTorque(physx::PxVec3(static_cast<float>(angular.x), static_cast<float>(angular.y), static_cast<float>(angular.z)),
+                          physx::PxForceMode::eACCELERATION);
     }
 
     void GravitySimulationModule::HandleTrigger(const GPP::PhysicsTriggerEvent& event)

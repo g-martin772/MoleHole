@@ -14,7 +14,7 @@ Stages:
 |---|---|---|
 | 1 | Tidal tensor for any observer (CPU, double) | done |
 | 2 | Readout (camera window, HUD), tensor glyph overlay, Tidal Stretch node | done |
-| 3a | Gravity-gradient torque on rigid bodies | planned |
+| 3a | Gravity-gradient torque on rigid bodies | done (§6) |
 | 3b | Spaghettification: jointed composites in the body's local frame (needs joints in gpp) | planned |
 | 4 | Roche check and break-up into fragment geodesic bodies | planned |
 | 5 | Equilibrium ocean tide on terrain with an ocean | planned |
@@ -151,6 +151,84 @@ without a Sphere uses 1 % of M of its hole as its radius.
 
 **Rendered check.** `templates/m1-orbits.yaml` exported with `overlay.tidal_axes=true`: every body's red axis points
 at the hole, and the blue axes are perpendicular to it.
+
+## 5. Other metrics
+
+**Bronnikov** (`docs/notes/bronnikov.md`). `CarterFrameRiemann` hands a Bronnikov hole to `StaticFrameRiemann`, the
+exact Riemann tensor of a static spherical metric in terms of f, f' and f''. It is checked against the coordinate
+Riemann tensor (two cases in the table of §2).
+
+**Wormhole** (`docs/notes/wormhole.md`). `WormholeFrameRiemann` gives the Dneg metric
+ds² = −dt² + dℓ² + r(ℓ)² dΩ² in the static frame: R_ℓ̂θ̂ℓ̂θ̂ = R_ℓ̂φ̂ℓ̂φ̂ = −r''/r, R_θ̂φ̂θ̂φ̂ = (1 − r'²)/r², and every
+component with t̂ is zero. `WormholeTidalTensor` boosts it to any observer (`BoostMatrix`, `ContractTidal`), and
+`WormholeTidalTensorSi` converts it to s⁻². g_tt = −1, so an observer at rest feels nothing. Radial motion gives the
+transverse stretch −γ²v² r''/r of Morris & Thorne (1988, eq. 49). Tests check the static, radial and tangential cases
+and compare the curvature with Morris & Thorne's b(r) form (b = r(1 − r'²), b' from finite differences).
+
+r'' peaks just past the cylinder at 4/(π² M). For the film's wormhole (ρ = 1 km, W = 50 m, so M = 35.0 m), a
+traveller 2 m tall crossing at 1 km/s feels 2.36 g⊕ across their body. To stay under 1 g⊕ the Endurance has to cross
+slower than about 650 m/s. The film does not say how fast it went, so this is a constraint for the M6 mission script.
+Nothing in the UI shows the wormhole tensor yet: the readout, overlay and node all refer to black holes.
+
+## 6. Stage 3a: gravity-gradient torque on rigid bodies
+
+Code:
+- `src/simulation/tidal_torque.cppm` (`:Simulation.TidalTorque`): `NewtonianTidalTensor`, `HoleTidalTensorWorld`,
+  `RigidBodyTidalTensor`, `GravityGradientAngularAcceleration`
+- `GravitySimulationModule::ApplyTidalTorque` in `src/simulation/gravity_module.cpp`
+- the `TidalResponse` component (`TidalResponseComponent` in `components.cppm`)
+
+Tests: `tests/unit/simulation/tidal_torque_tests.cpp`.
+
+**The torque.** τ_i = −ε_ijk E_jl I_lk (`tidal_effects_references.md` §1). In the body's principal frame, with moments
+I_x, I_y, I_z, it is Euler's form τ_x = E_yz (I_y − I_z), τ_y = E_zx (I_z − I_x), τ_z = E_xy (I_x − I_y). E is
+rotated into that frame, and the torque is divided by the moments and rotated back. PhysX gets an angular
+acceleration (`PxForceMode::eACCELERATION`), not a torque. Only the ratios I/m enter that way, and the moments
+themselves of planet-sized bodies overflow PhysX's floats (an Earth mass at 10⁹ m has I ≈ 10⁴² kg m²). The principal
+moments and axes are PhysX's own (`getMassSpaceInertiaTensor`, `getCMassLocalPose`), so every collider shape is
+covered. Spheres feel no torque.
+
+**The field.** Every black hole contributes its relativistic tidal tensor (`MakeTidalSample`) for an observer moving
+with the body's PhysX velocity, taken as its velocity relative to the local ZAMO. Inside a horizon it contributes
+nothing. Every other dynamic mass contributes the Newtonian GM/d³ (δ − 3 d̂d̂ᵀ). The gravity multiplier and the body's
+`GravityScale` scale the torque as they scale the force. Geodesic bodies, kinematic and static bodies, and bodies
+without gravity get none.
+
+**Tidal Response.** Without the component a body feels the physical torque. `Torque = false` switches it off.
+`Scale` multiplies it: above 1 is for demonstrations and not physical.
+
+**Validation.**
+- Euler's form agrees with the Newtonian vector form τ = (3GM/r³) r̂ × (I r̂) for rotated bodies and off-axis
+  directions, to 10⁻¹².
+- The Newtonian tensor is (−2, 1, 1) GM/r³ and traceless. Far from a hole the relativistic one agrees with it to
+  10⁻³.
+- Through PhysX: an 8 × 2 × 2 m box 10⁴ km from a solar-mass hole, tilted 30° from the radial direction, spins back
+  towards alignment at the predicted 3GM/r³ (I_long − I_short) cos 30° sin 30° / I_short, within 3 % after 0.5 s.
+  It doesn't spin when switched off, when it is a sphere, or without gravity.
+
+**Limitations.**
+- First order in the body's size (quadrupole). The Mathisson–Papapetrou spin–curvature force and the precession of
+  the body's axes by frame dragging are not included.
+- The relativistic field uses the body's world velocity as its velocity relative to the ZAMO, ignoring frame dragging
+  and the Boyer–Lindquist (not Fermi) placement of the axes. Both are small where rigid bodies fly.
+- PhysX still integrates the translation with the Newtonian force of the gravity module.
+- There is no torque from a wormhole. Its tidal tensor exists (§5), but the gravity module has no wormhole term, and a
+  body at rest there feels nothing anyway.
+
+## Review (2026-11-30)
+
+Stages 1 and 2 were reviewed against the physics and the code:
+
+- the Maxwell Ricci term
+- the composition of the boosts
+- the Jacobi solver
+- the SI conversion
+- the readout's choice of observer and metric
+- the glyph and HUD orientation
+- the node
+
+No defects were found. The gap was the missing tensor for the wormhole metric, added in §5. Stages 3–5 (gravity-gradient
+torque, spaghettification, the Roche check and break-up, ocean tides) remain unimplemented, as the table at the top says.
 
 ## Limitations (stage 1)
 

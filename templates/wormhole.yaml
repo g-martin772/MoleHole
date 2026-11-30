@@ -1,0 +1,95 @@
+# Interstellar's wormhole (docs/notes/wormhole.md): the Dneg wormhole of James, von Tunzelmann, Franklin & Thorne,
+# "Visualizing Interstellar's Wormhole", Am. J. Phys. 83, 486 (2015), with the film's shape: throat radius ρ = 1 km,
+# interior length 2a = 0.01 ρ and lensing width W = 0.05 ρ.
+# Two mouths a million km apart are paired: what enters one leaves the other. Mouth A sits in our universe (the default
+# sky), mouth B in another one (MilkyWayTrue.hdr); every point belongs to the universe of its nearest mouth.
+# The camera looks at mouth A. Through its throat it sees B's universe: its sky and the blue planet beyond B. The red
+# planet behind A, in our universe, is seen as an Einstein ring around the rim. (It stays more than 20 radii from the
+# camera: closer, the camera would switch to its local frame, docs/notes/local_frames.md.) Fly in (W) to pass through
+# the throat: the camera comes out of mouth B. overlay.wormhole_embedding draws the embedding diagram, debug.sky = Checkerboard tells the two
+# universes apart (the far one has its colours reversed).
+Scene: Wormhole
+SchemaVersion: 2
+TimeScale: 1.0
+Entities:
+  - Guid: 7920000000000000001
+    Components:
+      Metadata:
+        Guid: 7920000000000000001
+        Name: Mouth A (our universe)
+        TypeTag: Wormhole
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Wormhole:
+        ThroatRadius: 1000
+        Length: 10
+        LensingWidth: 50
+        Exit: 7920000000000000002
+        Sky: ""
+        FarSky: ""
+  - Guid: 7920000000000000002
+    Components:
+      Metadata:
+        Guid: 7920000000000000002
+        Name: Mouth B (the far universe)
+        TypeTag: Wormhole
+      Transform:
+        Position: [1.0e+9, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Wormhole:
+        ThroatRadius: 1000
+        Length: 10
+        LensingWidth: 50
+        Exit: 7920000000000000001
+        Sky: assets/backgrounds/MilkyWayTrue.hdr
+        FarSky: ""
+  - Guid: 7920000000000000003
+    Components:
+      Metadata:
+        Guid: 7920000000000000003
+        Name: Blue planet (far universe)
+        TypeTag: Sphere
+      Transform:
+        Position: [1.0e+9, 0, -70000]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Sphere:
+        Radius: 20000
+        Spin: 0
+        Color: [0.2, 0.45, 1]
+        SpinAxis: [0, 1, 0]
+        TexturePath: ""
+  - Guid: 7920000000000000004
+    Components:
+      Metadata:
+        Guid: 7920000000000000004
+        Name: Red planet (our universe)
+        TypeTag: Sphere
+      Transform:
+        Position: [0, 0, -80000]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Sphere:
+        Radius: 3000
+        Spin: 0
+        Color: [1, 0.3, 0.15]
+        SpinAxis: [0, 1, 0]
+        TexturePath: ""
+  - Guid: 7920000000000000005
+    Components:
+      Metadata:
+        Guid: 7920000000000000005
+        Name: Camera
+        TypeTag: Camera
+      Transform:
+        Position: [0, 0, 6000]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Camera:
+        Fov: 60
+        NearPlane: 1
+        FarPlane: 1.0e+15
+        Primary: true

@@ -21,6 +21,7 @@ const float EPSILON = 0.00005f;
 #endif
 #include "trails.glsl"
 #include "ray_tracing.glsl"
+#include "wormhole.glsl"
 
 #ifdef GPP_BODY_PROBE
 // Sky probe of every body: row band b of the output (PROBE_HEIGHT rows) is body b's equirectangular view of the light
@@ -40,8 +41,7 @@ void main() {
 
     vec3 hitPoint = vec3(0.0f);
     bool hitSolid = false;
-    vec3 color = u_isPhysicallyAccurate == 1 ? rk4RayMarching(u_spheres[body].position, dir, hitPoint, hitSolid)
-                                             : hybridRayTrace(u_spheres[body].position, dir, hitPoint, hitSolid);
+    vec3 color = traceScene(u_spheres[body].position, dir, hitPoint, hitSolid);
     imageStore(l_outputImage, texel, vec4(max(color, vec3(0.0)), 1.0));
 }
 #else
@@ -88,12 +88,7 @@ void main() {
             g_bodyObserver = true;
             g_probeVelocity = u_bodies[patchBody].velocity;
         }
-        if (u_isPhysicallyAccurate == 1) {
-            color = rk4RayMarching(rayOrigin, rayDir, hitPoint, hitSolid);
-        }
-        else {
-            color = hybridRayTrace(rayOrigin, rayDir, hitPoint, hitSolid);
-        }
+        color = traceScene(rayOrigin, rayDir, hitPoint, hitSolid);
     }
     // The local-frame body's atmosphere and clouds in front of its surface or of the traced background
     if (patchBody >= 0) {

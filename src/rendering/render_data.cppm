@@ -12,6 +12,8 @@ import :Rendering.Frame;
 import :Rendering.Settings;
 import :Physics.Observer;
 import :Simulation.ObserverReadout;
+import :Simulation.Wormholes;
+import :Physics.Wormhole;
 
 export namespace MoleHole
 {
@@ -130,9 +132,16 @@ export namespace MoleHole
 
         // x = 1: photons around Bronnikov holes follow the NED effective metric (spacetime.ned_photons)
         glm::vec4 SpacetimeOptions{1.0f, 0.0f, 0.0f, 0.0f};
+
+        // Wormhole mouths (FillWormholeData, shaders/wormhole.glsl): header x = count; per mouth kWormholeVec4s vec4s
+        glm::vec4 WormholeHeader{0.0f};
+        std::array<glm::vec4, kMaxWormholeMouths * 6> Wormholes{};
     };
     constexpr std::size_t kObserverVelocityOffset = 3616 + kSphereTableGrowth + 16 * kMaxBlackHoles * kDiskPhaseBins;
-    static_assert(sizeof(RaytraceParamsGpu) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles + 16 * 8 + 16);
+    constexpr int kWormholeVec4s = 6;
+    static_assert(sizeof(RaytraceParamsGpu) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles + 16 * 8 + 16 + 16
+                                                   + 16 * kWormholeVec4s * kMaxWormholeMouths);
+    static_assert(offsetof(RaytraceParamsGpu, WormholeHeader) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles + 16 * 8 + 16);
     static_assert(offsetof(RaytraceParamsGpu, SpacetimeOptions) == kObserverVelocityOffset + 80 + 16 * kMaxBlackHoles + 16 * 8);
     static_assert(sizeof(RaytraceParamsGpu) <= 65536);
     static_assert(offsetof(RaytraceParamsGpu, HolePrecision) == kObserverVelocityOffset + 80);
@@ -398,6 +407,18 @@ export namespace MoleHole
             warnings.push_back(std::format("{} black holes: only the heaviest is lensed exactly (approximation)", holes));
         if (naked) warnings.emplace_back("Naked singularity: not physical (no horizon, no shadow)");
         if (regular) warnings.emplace_back("Bronnikov object without a horizon (q* > 1.0554): regular core, no event horizon");
+        const auto mouths = CollectMouths(scene);
+        if (const auto sky = WormholeSkyWarning(mouths)) warnings.push_back(*sky);
+        for (const auto& mouth : mouths)
+        {
+            if (mouth.Pair < 0) continue;
+            const auto& pair = mouths[static_cast<std::size_t>(mouth.Pair)].Shape;
+            if (pair.ThroatRadius != mouth.Shape.ThroatRadius || pair.HalfLength != mouth.Shape.HalfLength || pair.Mass != mouth.Shape.Mass)
+            {
+                warnings.emplace_back("Wormhole mouths of a pair differ in shape: each ray uses the mouth it enters");
+                break;
+            }
+        }
         return warnings;
     }
 
@@ -444,6 +465,50 @@ export namespace MoleHole
                                                 static_cast<float>((*velocity)[2]), 1.0f);
         }
         return true;
+    }
+
+    // Per mouth (shaders/wormhole.glsl, WormholeMouth): [0] centre (render units), ρ; [1..3] the frame's columns with
+    // a, M and R in .w; [4] ℓ_R, the pair's index (-1 unpaired), the sky index of this side and of the far side
+    // (0 = default sky, 1 = the second sky); [5].x = 1 when a sphere or traced mesh may reach into the lensing region of
+    // the mouth or of its pair, so the tracer tests objects along the curved path there (costly; skipped otherwise).
+    // Lengths in render units. Call after FillSceneData (it reads the uploaded spheres).
+    inline void FillWormholeData(RaytraceParamsGpu& params, const std::vector<MouthView>& mouths, const RenderFrame& frame)
+    {
+        const auto second = WormholeSecondSky(mouths);
+        const auto skyIndex = [&](const std::string& sky) { return !sky.empty() && sky == second ? 1.0f : 0.0f; };
+        const auto length = [&](const double metres) { return static_cast<float>(frame.ToRenderLength(metres)); };
+        const auto count = std::min<std::size_t>(mouths.size(), kMaxWormholeMouths);
+        params.WormholeHeader = glm::vec4(static_cast<float>(count), 0.0f, 0.0f, 0.0f);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto& mouth = mouths[i];
+            auto* out = &params.Wormholes[i * kWormholeVec4s];
+            out[0] = glm::vec4(frame.ToRender(mouth.Center), length(mouth.Shape.ThroatRadius));
+            out[1] = glm::vec4(glm::vec3(mouth.Frame[0]), length(mouth.Shape.HalfLength));
+            out[2] = glm::vec4(glm::vec3(mouth.Frame[1]), length(mouth.Shape.Mass));
+            out[3] = glm::vec4(glm::vec3(mouth.Frame[2]), length(mouth.Radius));
+            out[4] = glm::vec4(length(mouth.EllRadius), static_cast<float>(mouth.Pair), skyIndex(mouth.Sky), skyIndex(mouth.FarSky));
+            out[5] = glm::vec4(0.0f);
+        }
+        const auto reaches = [&](const MouthView& mouth)
+        {
+            if (params.NumMeshInstances > 0) return true;
+            const glm::vec3 center = frame.ToRender(mouth.Center);
+            const float radius = length(mouth.Radius);
+            for (int i = 0; i < params.NumSpheres; ++i)
+            {
+                const auto& sphere = params.Spheres[static_cast<std::size_t>(i)];
+                // 1.5 radii leave room for atmospheres and clouds
+                if (glm::distance(sphere.Position, center) < radius + 1.5f * sphere.Radius) return true;
+            }
+            return false;
+        };
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto& mouth = mouths[i];
+            const bool near = reaches(mouth) || (mouth.Pair >= 0 && reaches(mouths[static_cast<std::size_t>(mouth.Pair)]));
+            params.Wormholes[i * kWormholeVec4s + 5].x = near ? 1.0f : 0.0f;
+        }
     }
 
     // Ring radii for the in-tracer characteristic-radii overlay, in the metric the tracer integrates (after

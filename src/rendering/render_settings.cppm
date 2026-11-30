@@ -107,6 +107,7 @@ export namespace MoleHole
         bool ShowPhysicsDebug = false;
         bool ShowObjectPaths = false;
         bool ShowCharacteristicRadii = false;
+        bool ShowWormholeEmbedding = false;
         bool ShowPredictedOrbits = false;
         bool ShowBodyOrbits = false;
         float PredictionSpan = 300.0f; // coordinate time ahead, in M of each body's hole

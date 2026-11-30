@@ -1401,6 +1401,7 @@ namespace
             m_Camera.SetYawPitch(m_UiState->CameraYaw, m_UiState->CameraPitch);
             m_Camera.SetFov(m_UiState->CameraFov);
             m_Camera.SetClipPlanes(0.1f, 10000.0f);
+            const glm::dvec3 positionBefore = m_Camera.GetPosition();
 
             if (m_FocusRequest.exchange(false, std::memory_order_relaxed)) BeginFocus();
             if (std::exchange(m_FrameOnLoad, false)) FrameAll(true);
@@ -1460,11 +1461,36 @@ namespace
             m_LastMouseY = mouseY;
 
             if (m_FocusGuid != 0) UpdateFocus();
+            CrossWormholeThroats(positionBefore);
 
             m_UiState->CameraPositionM = m_Camera.GetPosition();
             m_UiState->CameraYaw = m_Camera.GetYaw();
             m_UiState->CameraPitch = m_Camera.GetPitch();
             PublishView();
+        }
+
+        // A camera move that reaches a wormhole's throat continues out of the paired mouth (or stops at an unpaired
+        // one), turned as the crossing turns directions (CrossWormholes, docs/notes/wormhole.md)
+        void CrossWormholeThroats(const glm::dvec3& previous)
+        {
+            const auto sim = m_Sim.Load();
+            if (!sim->Runner) return;
+            std::vector<MouthView> mouths;
+            {
+                const auto sceneLock = sim->Runner->AcquireSnapshot();
+                mouths = CollectMouths(*sceneLock);
+            }
+            if (mouths.empty()) return;
+            const auto crossing = CrossWormholes(mouths, previous, m_Camera.GetPosition(), glm::dvec3(m_Camera.GetFront()),
+                                                 glm::dvec3(m_Camera.GetUp()));
+            if (!crossing) return;
+            m_Camera.SetPosition(crossing->Position);
+            if (crossing->To >= 0)
+            {
+                const auto [yaw, pitch] = YawPitchOf(crossing->Front);
+                m_Camera.SetYawPitch(yaw, std::clamp(pitch, -89.0f, 89.0f));
+                m_FocusGuid = 0;
+            }
         }
 
         void ApplyPan(const float mouseX, const float mouseY)

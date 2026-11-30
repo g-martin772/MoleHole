@@ -278,3 +278,65 @@ TEST_CASE("Tidal tensor: SI conversion", "[physics][tidal]")
     const double newtonian = 2.0 * GPP::Units::kGravitationalConstant * massKg / (rM * rM * rM);
     CHECK(si[0][0] == Approx(-newtonian).epsilon(1e-12));
 }
+
+TEST_CASE("Tidal tensor: wormhole, static and moving observers", "[physics][tidal][wormhole]")
+{
+    // The film's wormhole in metres (ρ = 1 km, 2a = 10 m, W = 50 m)
+    const auto p = MakeWormholeParams(1000.0, 10.0, 50.0);
+    for (const double ell : {0.0, 7.0, 40.0, 900.0, -40.0})
+    {
+        INFO("ell = " << ell);
+        const auto shape = WormholeRadius(p, ell);
+        const double flare = shape.D2R / shape.R;
+
+        // At rest: g_tt = -1, no tidal force
+        CheckTensor(WormholeTidalTensor(p, ell, Vector3{0.0, 0.0, 0.0}), Diagonal(0.0, 0.0, 0.0), 1e-20);
+
+        // Radial motion: only the transverse stretch of Morris & Thorne
+        const double v = 0.6;
+        const double gamma2 = 1.0 / (1.0 - v * v);
+        CheckTensor(WormholeTidalTensor(p, ell, Vector3{v, 0.0, 0.0}),
+                    Diagonal(0.0, -gamma2 * v * v * flare, -gamma2 * v * v * flare), 1e-12 * std::max(flare, 1e-12));
+        CheckTensor(WormholeTidalTensor(p, ell, Vector3{-v, 0.0, 0.0}),
+                    Diagonal(0.0, -gamma2 * v * v * flare, -gamma2 * v * v * flare), 1e-12 * std::max(flare, 1e-12));
+
+        // Tangential motion along θ̂: the ℓ̂θ̂ and θ̂φ̂ curvatures, nothing along the motion
+        const double sphere = (1.0 - shape.DR * shape.DR) / (shape.R * shape.R);
+        CheckTensor(WormholeTidalTensor(p, ell, Vector3{0.0, v, 0.0}),
+                    Diagonal(-gamma2 * v * v * flare, 0.0, gamma2 * v * v * sphere), 1e-12 * (std::abs(flare) + sphere));
+    }
+}
+
+TEST_CASE("Tidal tensor: wormhole curvature agrees with Morris & Thorne's b(r) form", "[physics][tidal][wormhole]")
+{
+    // Morris & Thorne (1988), eq. 14 with b(r) = r (1 - r'²): R_r̂θ̂r̂θ̂ = (b' r - b) / (2 r³), R_θ̂φ̂θ̂φ̂ = b / r³, with
+    // b' = db/dr from finite differences along ℓ (dr = r' dℓ)
+    const auto p = MakeWormholeParams(1.0, 0.2, 0.3);
+    for (const double ell : {0.25, 0.6, 3.0})
+    {
+        INFO("ell = " << ell);
+        const auto b = [&](const double l) { const auto s = WormholeRadius(p, l); return s.R * (1.0 - s.DR * s.DR); };
+        constexpr double h = 1e-5;
+        const auto shape = WormholeRadius(p, ell);
+        const double db = (b(ell + h) - b(ell - h)) / (2.0 * h) / shape.DR;
+        const double r = shape.R;
+        const auto riemann = WormholeFrameRiemann(p, ell);
+        CHECK(riemann[1][2][1][2] == Approx((db * r - b(ell)) / (2.0 * r * r * r)).epsilon(1e-6));
+        CHECK(riemann[2][3][2][3] == Approx(b(ell) / (r * r * r)).epsilon(1e-12));
+        CHECK(riemann[1][2][2][1] == -riemann[1][2][1][2]);
+    }
+}
+
+TEST_CASE("Tidal tensor: crossing Interstellar's wormhole", "[physics][tidal][wormhole]")
+{
+    // The strongest stretch is where r'' peaks, just past the cylinder: 4 / (π² M ρ) per (γ v)²; at 1 km/s across a
+    // 2 m traveller that is a few Earth gravities, so the Endurance has to cross slowly (docs/notes/tidal_forces.md)
+    const auto p = MakeWormholeParams(1000.0, 10.0, 50.0);
+    const double c = GPP::Units::kSpeedOfLight;
+    const double v = 1000.0 / c;
+    const auto tidal = WormholeTidalTensorSi(p, p.HalfLength + 1e-9, Vector3{v, 0.0, 0.0}, c);
+    const double expected = 4.0 / (std::numbers::pi * std::numbers::pi * p.Mass * 1000.0) * 1000.0 * 1000.0 / (1.0 - v * v);
+    CHECK(tidal[1][1] == Approx(-expected).epsilon(1e-6));
+    const double acrossTraveller = -tidal[1][1] * 2.0 / 9.80665;
+    CHECK(acrossTraveller == Approx(2.3633).epsilon(1e-3)); // 4 / (π² · 34.977 m · 1 km) · (1 km/s)² · 2 m / g⊕
+}

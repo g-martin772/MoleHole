@@ -11,6 +11,8 @@ import :Physics.Geodesic;
 import :Physics.Observer;
 import :Simulation.ObserverReadout;
 import :Simulation.TidalReadout;
+import :Simulation.Wormholes;
+import :Physics.Wormhole;
 
 // Line geometry of the orbit overlays, in world metres: the characteristic radii of every black hole and the
 // predicted world lines of the geodesic bodies. Computed from a scene snapshot (never the simulation thread's scene)
@@ -590,5 +592,54 @@ export namespace MoleHole
             inner.clear();
             out.push_back(segment);
         }
+    }
+
+    inline constexpr glm::vec3 kEmbeddingNearColor{0.3f, 0.85f, 1.0f};
+    inline constexpr glm::vec3 kEmbeddingFarColor{1.0f, 0.4f, 0.85f};
+    inline constexpr glm::vec3 kEmbeddingThroatColor{1.0f, 1.0f, 1.0f};
+
+    // Embedding diagram of every wormhole mouth (the paper's Fig. 3): the equatorial plane of the wormhole as a
+    // surface of revolution of radius r(ℓ) and height z(ℓ) (EmbeddingHeight) about the mouth's local z axis, out to
+    // r = `extent` ρ on both sides. This side (ℓ > 0) cyan, the other side magenta, the throat white. A debug aid: it
+    // shows the shape of space through the throat, not something in the scene.
+    [[nodiscard]] inline std::vector<OverlaySegment> WormholeEmbeddingOverlay(const GPP::Scene& scene, const double extent = 4.0,
+                                                                              const int meridians = 12, const int rings = 12,
+                                                                              const int segments = 64)
+    {
+        std::vector<OverlaySegment> out;
+        for (const auto& mouth : CollectMouths(scene))
+        {
+            const auto& shape = mouth.Shape;
+            const double ellMax = WormholeEllOfRadius(shape, extent * shape.ThroatRadius);
+            const auto point = [&](const double ell, const double phi)
+            {
+                const double r = WormholeRadius(shape, ell).R;
+                return mouth.Center + mouth.Frame * glm::dvec3(r * std::cos(phi), r * std::sin(phi), EmbeddingHeight(shape, ell));
+            };
+            const auto color = [](const double ell) { return ell >= 0.0 ? kEmbeddingNearColor : kEmbeddingFarColor; };
+            constexpr int kProfileSamples = 48;
+            for (int k = 0; k < meridians; ++k)
+            {
+                const double phi = 2.0 * std::numbers::pi * k / meridians;
+                for (int i = 0; i < 2 * kProfileSamples; ++i)
+                {
+                    const double ell0 = -ellMax + ellMax * i / kProfileSamples;
+                    const double ell1 = -ellMax + ellMax * (i + 1) / kProfileSamples;
+                    out.push_back({point(ell0, phi), point(ell1, phi), color(0.5 * (ell0 + ell1))});
+                }
+            }
+            for (int j = -rings; j <= rings; ++j)
+            {
+                const double ell = ellMax * j / rings;
+                const glm::vec3 ringColor = j == 0 ? kEmbeddingThroatColor : color(ell);
+                for (int i = 0; i < segments; ++i)
+                {
+                    const double phi0 = 2.0 * std::numbers::pi * i / segments;
+                    const double phi1 = 2.0 * std::numbers::pi * (i + 1) / segments;
+                    out.push_back({point(ell, phi0), point(ell, phi1), ringColor});
+                }
+            }
+        }
+        return out;
     }
 }

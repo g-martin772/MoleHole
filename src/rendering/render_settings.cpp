@@ -347,6 +347,12 @@ namespace MoleHole
                            "lensed like the disk (with secondary images) and the ergoregion is tinted; otherwise they are\n"
                            "plain lines, which sit inside the lensed shadow.",
                 .Doc = kDoc}));
+            registry.Add(Setting("overlay.wormhole_embedding", &R::ShowWormholeEmbedding, {
+                .Label = "Wormhole embedding diagram", .Group = "Overlays",
+                .Tooltip = "Every wormhole mouth's embedding diagram: the wormhole's equatorial plane as a surface in flat\n"
+                           "space, this side cyan, the other side magenta, the throat white (James et al. 2015, Fig. 3).\n"
+                           "A debug aid drawn at the mouth, not lensed.",
+                .Doc = kDoc}));
             registry.Add(Setting("overlay.predicted_orbits", &R::ShowPredictedOrbits, {
                 .Label = "Predicted orbits", .Group = "Overlays",
                 .Tooltip = "Where every Geodesic Body will go, integrated ahead from its current state: bright now,\n"

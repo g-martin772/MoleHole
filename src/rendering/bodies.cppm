@@ -6,6 +6,7 @@ import std;
 import glm;
 import GPP;
 import :Simulation.Components;
+import :Simulation.Wormholes;
 import :Rendering.Data;
 import :Rendering.Frame;
 import :Simulation.ObserverReadout;
@@ -107,11 +108,16 @@ export namespace MoleHole
     };
 
     // The nearest sphere whose local frame contains the camera, in the order FillSceneData uploads them. Offsets are
-    // taken in double, so a camera metres above a planet far from the origin keeps its precision.
+    // taken in double, so a camera metres above a planet far from the origin keeps its precision. None inside a wormhole
+    // mouth's lensing region: rays there must start at the camera to find the throat (docs/notes/wormhole.md).
     [[nodiscard]] inline LocalFrameChoice ChooseLocalFrame(const GPP::Scene& scene, const RenderFrame& frame,
                                                            const glm::dvec3& cameraM)
     {
         LocalFrameChoice choice;
+        for (const auto& mouth : CollectMouths(scene))
+        {
+            if (glm::distance(cameraM, mouth.Center) < mouth.Radius) return choice;
+        }
         double best = std::numeric_limits<double>::infinity();
         int index = 0;
         for (const auto entity : UploadedSpheres(scene))

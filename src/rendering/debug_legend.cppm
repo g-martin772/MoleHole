@@ -192,7 +192,13 @@ export namespace MoleHole
         {"kUnboundOrbitColor", "Unbound", "open orbit of a probe or visitor, out to twice its distance", {0.85f, 0.35f, 0.85f}},
     }};
 
-    inline constexpr std::array<OverlayLegend, 7> kOverlayLegends{{
+    inline constexpr std::array<LegendEntry, 3> kWormholeEmbeddingLegend{{
+        {"kEmbeddingNearColor", "This side", "the wormhole's equatorial plane on the mouth's own side (l > 0)", {0.3f, 0.85f, 1.0f}},
+        {"kEmbeddingFarColor", "Other side", "the same plane through the throat (l < 0)", {1.0f, 0.4f, 0.85f}},
+        {"kEmbeddingThroatColor", "Throat", "the circle of radius rho at l = 0", {1.0f, 1.0f, 1.0f}},
+    }};
+
+    inline constexpr std::array<OverlayLegend, 8> kOverlayLegends{{
         {"overlay.gravity_grid", kGravityGridLegend},
         {"overlay.physics_colliders", kColliderLegend},
         {"overlay.object_paths", kObjectPathLegend},
@@ -200,5 +206,6 @@ export namespace MoleHole
         {"overlay.predicted_orbits", kPredictedOrbitLegend},
         {"overlay.body_orbits", kBodyOrbitLegend},
         {"overlay.tidal_axes", kTidalAxesLegend},
+        {"overlay.wormhole_embedding", kWormholeEmbeddingLegend},
     }};
 }

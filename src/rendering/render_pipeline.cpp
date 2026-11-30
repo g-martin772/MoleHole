@@ -11,6 +11,7 @@ import :Rendering.Culling;
 import :Rendering.Exposure;
 import :Rendering.Lut;
 import :Simulation.Components;
+import :Simulation.Wormholes;
 import :Rendering.OrbitOverlays;
 import :Rendering.BodyOrbits;
 import std;
@@ -312,7 +313,7 @@ namespace MoleHole
         };
 
         // Binding 0 is the kernel's output: the trace image for the camera, the probe image for the probes.
-        // Layout (shaders): 1 params, 2-5 sky and LUTs, 6-12 traced meshes, 13-16 trails, 17-20 bodies.
+        // Layout (shaders): 1 params, 2-5 sky, LUTs and the second (wormhole) sky at 4, 6-12 traced meshes, 13-16 trails, 17-20 bodies.
         void WriteTraceSet(const TraceBindings& b, const ShaderPipeline& shader, const vk::DescriptorSet set,
                            const vk::ImageView output)
         {
@@ -324,7 +325,8 @@ namespace MoleHole
             {
                 return std::ranges::any_of(bindings, [binding](const auto& d) { return d.set == 0 && d.binding == binding; });
             };
-            const std::array<const VulkanImage*, 4> samplers{res->Skybox.get(), res->BlackbodyLut.get(), nullptr,
+            const auto* secondSky = res->SkyboxSecond ? res->SkyboxSecond.get() : res->Skybox.get();
+            const std::array<const VulkanImage*, 4> samplers{res->Skybox.get(), res->BlackbodyLut.get(), secondSky,
                                                              res->HrDiagramLut.get()};
             for (std::uint32_t binding = 2; binding < 6; ++binding)
             {
@@ -562,6 +564,12 @@ namespace MoleHole
                     m_Res.Signature.Value(m_Res.TrailsHash);
                 }
 
+                {
+                    // After the spheres and traced meshes are filled in: the mouths' object flags read them
+                    const auto mouths = CollectMouths(ctx.Scene);
+                    FillWormholeData(params, mouths, ctx.Frame);
+                    EnsureSecondSky(WormholeSecondSky(mouths));
+                }
                 m_Res.Signature.Value(params);
                 m_ParamsBuffer->Upload(&params, sizeof(params));
             }
@@ -583,6 +591,17 @@ namespace MoleHole
                 upload(*m_TrailCoarse, m_TrailMirror[2], trails.Coarse.data(), trails.Coarse.size() * sizeof(std::uint32_t));
                 upload(*m_TrailIndices, m_TrailMirror[3], trails.CellSegments.data(), trails.CellSegments.size() * sizeof(std::uint32_t));
                 m_TrailsUploaded = m_Res.TrailsRevision;
+            }
+
+            // Loads the wormhole scene's second sky when it changes (synchronously: a one-off stall, like the default sky)
+            void EnsureSecondSky(const std::string& path)
+            {
+                if (path == m_Res.SkyboxSecondPath) return;
+                m_Res.SkyboxSecondPath = path;
+                m_Res.SkyboxSecondRetired = std::move(m_Res.SkyboxSecond);
+                if (path.empty()) return;
+                m_Res.SkyboxSecond = LoadSkyboxTexture(m_Res.Device, *m_Res.UploadPool, m_Res.Device->GetBackgroundQueue(),
+                                                       m_Res.FileSystem, path, m_Res.Logger);
             }
 
             [[nodiscard]] TraceBindings MakeBindings()
@@ -1353,7 +1372,7 @@ namespace MoleHole
             [[nodiscard]] bool Enabled(const RenderSettings& settings) const override
             {
                 return settings.ShowObjectPaths || settings.ShowCharacteristicRadii || settings.ShowPredictedOrbits
-                       || settings.ShowTidalAxes || settings.ShowBodyOrbits;
+                       || settings.ShowTidalAxes || settings.ShowBodyOrbits || settings.ShowWormholeEmbedding;
             }
             [[nodiscard]] bool EnabledFor(const RenderFrameContext& ctx) const override
             {
@@ -1395,6 +1414,11 @@ namespace MoleHole
                     // Glyphs sit at the bodies, so like the radii they stay rasterised and unlensed
                     const auto glyphs = TidalAxesOverlay(ctx.Scene, ctx.Settings.TidalAxesScale, ctx.Inputs.ObserverGuid);
                     m_Radii.insert(m_Radii.end(), glyphs.begin(), glyphs.end());
+                }
+                if (ctx.Settings.ShowWormholeEmbedding)
+                {
+                    const auto embedding = WormholeEmbeddingOverlay(ctx.Scene);
+                    m_Radii.insert(m_Radii.end(), embedding.begin(), embedding.end());
                 }
                 // The ray inspector's path is a world curve like the radii: rasterised, unlensed
                 m_Radii.insert(m_Radii.end(), ctx.Inputs.ExtraLines.begin(), ctx.Inputs.ExtraLines.end());
@@ -1602,7 +1626,7 @@ namespace MoleHole
             [[nodiscard]] bool Enabled(const RenderSettings& settings) const override
             {
                 return settings.ShowObjectPaths || settings.ShowCharacteristicRadii || settings.ShowPredictedOrbits
-                       || settings.ShowTidalAxes || settings.ShowBodyOrbits;
+                       || settings.ShowTidalAxes || settings.ShowBodyOrbits || settings.ShowWormholeEmbedding;
             }
             [[nodiscard]] bool EnabledFor(const RenderFrameContext& ctx) const override
             {

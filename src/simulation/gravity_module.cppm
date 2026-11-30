@@ -87,6 +87,8 @@ export namespace MoleHole
 
     private:
         void HandleTrigger(const GPP::PhysicsTriggerEvent& event);
+        void ApplyTidalTorque(const GPP::Scene& scene, entt::entity entity, physx::PxRigidDynamic& dynamic, const glm::dvec3& positionM,
+                              std::span<const GravitySource> otherMasses, double strength);
 
         std::shared_ptr<GPP::PhysicsSimulationModule> m_Physics;
         std::shared_ptr<GPP::Logger> m_Logger;

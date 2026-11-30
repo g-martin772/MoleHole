@@ -74,12 +74,15 @@ vec3 checkerboardSky(vec3 direction) {
     int parity = (int(floor(longitude / cell)) + int(floor(latitude / cell))) & 1;
     if (parity == 1) color *= SKY_CELL_CONTRAST;
     if (latitude < 0.0) color *= SKY_SOUTH_DIMMING;
-    return color;
+    // The second universe of a wormhole scene (shaders/wormhole.glsl) has its colours reversed
+    return g_universe == 1 ? color.bgr : color;
 }
 
 // What a ray that escapes in `direction` brings back
+// in the universe the ray is in (g_universe; checkerboardSky reverses the second universe's colours)
 vec3 skyRadiance(vec3 direction) {
     if (u_skyMode == 1) return checkerboardSky(direction);
+    if (g_universe == 1) return texture(u_skyboxTexture2, directionToSpherical(direction)).rgb;
     return texture(u_skyboxTexture, directionToSpherical(direction)).rgb;
 }
 

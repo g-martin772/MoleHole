@@ -84,9 +84,16 @@ layout(set = 0, binding = 1, std140) uniform RaytraceParamsBlock
     vec4 u_meshClusters[8];
 
     vec4 u_spacetimeOptions; // x = 1: photons around Bronnikov holes follow the NED effective metric
+
+    vec4 u_wormholeHeader;   // x = number of wormhole mouths (shaders/wormhole.glsl)
+    vec4 u_wormholes[24];    // kMaxWormholeMouths * kWormholeVec4s, see WormholeMouth
 };
 
 layout(set = 0, binding = 2) uniform sampler2D u_skyboxTexture;
+layout(set = 0, binding = 4) uniform sampler2D u_skyboxTexture2; // the second universe's sky of wormhole scenes
+
+// Which sky a ray that escapes sees: 0 the default, 1 the second (set by shaders/wormhole.glsl)
+int g_universe = 0;
 layout(set = 0, binding = 3) uniform sampler2D u_blackbodyLUT;
 layout(set = 0, binding = 5) uniform sampler2D u_hrDiagramLUT;
 

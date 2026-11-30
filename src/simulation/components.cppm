@@ -6,6 +6,7 @@ export module MoleHole:Simulation.Components;
 import std;
 import GPP;
 import :Physics.Geodesic;
+import :Physics.Wormhole;
 import :Rendering.Metric;
 
 export namespace MoleHole
@@ -43,6 +44,36 @@ export namespace MoleHole
     {
         return hole.SpinRange == BlackHoleSpinRange::NearExtremal ? 1.0 : hole.Spin;
     }
+
+    // One mouth of a traversable wormhole (James et al. 2015, the Dneg wormhole of Interstellar; see
+    // src/physics/wormhole.cppm and docs/notes/wormhole.md). The Transform places and orients the mouth. Paired with
+    // another mouth (Exit), light and the camera that enter one leave the other; unpaired, the other side is a
+    // separate universe of which only the sky (FarSky) is seen. Both mouths of a pair should have the same shape.
+    struct WormholeComponent
+    {
+        double ThroatRadius{1.0e3}; // m, ρ
+        double Length{10.0};        // m, 2a: the length of the cylindrical interior
+        double LensingWidth{50.0};  // m, W = 1.42953 M
+        std::uint64_t Exit{0};      // guid of the paired mouth; 0 = none
+        // Sky of the universe on this mouth's side (everything nearer to this mouth than to any other sees it);
+        // empty: the scene's default sky
+        std::string Sky;
+        std::string FarSky; // sky beyond an unpaired mouth; empty: the default sky
+    };
+
+    [[nodiscard]] inline WormholeParams WormholeShapeOf(const WormholeComponent& mouth)
+    {
+        return MakeWormholeParams(mouth.ThroatRadius, mouth.Length, mouth.LensingWidth);
+    }
+
+    // How a rigid body responds to tidal forces (docs/notes/tidal_forces.md §6). Without this component a dynamic
+    // body with gravity feels the full gravity-gradient torque; Scale above 1 exaggerates it for demonstrations (not
+    // physical), 0 or Torque = false switch it off.
+    struct TidalResponseComponent
+    {
+        bool Torque{true};
+        double Scale{1.0};
+    };
 
     struct SphereComponent
     {
@@ -356,6 +387,37 @@ namespace MoleHole
                             return 1.0 / std::sqrt(CircularOrbitNorm(metric, ProgradeIscoRadius(metric), OrbitDirection::Prograde));
                         },
                         nullptr, {.Label = "dt/dτ at the ISCO", .Format = "%.1f"}),
+                }});
+
+            GPP::RegisterComponent<WormholeComponent>("Wormhole", GPP::ComponentDescription<WormholeComponent>{
+                .DisplayName = "Wormhole Mouth",
+                .Fields = {
+                    GPP::Field("ThroatRadius", &WormholeComponent::ThroatRadius,
+                               {.Label = "Throat radius ρ", .Min = 1e-3, .Speed = 10.0, .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Field("Length", &WormholeComponent::Length,
+                               {.Label = "Length 2a", .Min = 0.0, .Speed = 1.0, .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Field("LensingWidth", &WormholeComponent::LensingWidth,
+                               {.Label = "Lensing width W", .Min = 0.0, .Speed = 1.0, .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Field("Exit", &WormholeComponent::Exit, {.Label = "Exit mouth", .Kind = GPP::FieldKind::EntityRef}),
+                    GPP::Field("Sky", &WormholeComponent::Sky,
+                               {.Label = "Sky of this side", .Kind = GPP::FieldKind::AssetPath, .Asset = GPP::AssetFieldKind::Texture}),
+                    GPP::Field("FarSky", &WormholeComponent::FarSky,
+                               {.Label = "Sky beyond (unpaired)", .Kind = GPP::FieldKind::AssetPath,
+                                .Asset = GPP::AssetFieldKind::Texture}),
+                    GPP::Computed<WormholeComponent, double>(
+                        "MassParameter", [](const WormholeComponent& c) { return WormholeShapeOf(c).Mass; }, nullptr,
+                        {.Label = "Mass parameter M = W / 1.43", .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Computed<WormholeComponent, double>(
+                        "IntegrationRadius", [](const WormholeComponent& c) { return WormholeIntegrationRadius(WormholeShapeOf(c)); },
+                        nullptr, {.Label = "Lensing region radius", .Dim = GPP::Units::Dimension::Length}),
+                }});
+
+            GPP::RegisterComponent<TidalResponseComponent>("TidalResponse", GPP::ComponentDescription<TidalResponseComponent>{
+                .DisplayName = "Tidal Response",
+                .Fields = {
+                    GPP::Field("Torque", &TidalResponseComponent::Torque, {.Label = "Gravity-gradient torque"}),
+                    GPP::Field("Scale", &TidalResponseComponent::Scale,
+                               {.Label = "Strength × (1 = physical)", .Min = 0.0, .Speed = 0.1}),
                 }});
 
             GPP::RegisterComponent<SphereComponent>("Sphere", GPP::ComponentDescription<SphereComponent>{
