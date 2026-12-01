@@ -1,0 +1,53 @@
+# The Roche limit (docs/notes/tidal_forces.md §7): a rocky moon (R = 1000 km, ρ = 5500 kg/m³, held together rigidly)
+# falls freely towards a 10⁶ M☉ black hole from rest far away (a raindrop). Its rigid Roche distance is
+# (2GM / ((4π/3) G ρ))^⅓ = 5.57 × 10¹⁰ m (3.8 × 10⁴ r_g): the HUD label's "Roche stress" climbs as (d_crit / d)³ and
+# the moon breaks into 8 fragments where it reaches 1. Each fragment keeps the moon's velocity at its own place, so the
+# debris spreads out along the radial direction (the inner fragments are more bound) as it falls on.
+Scene: Roche limit
+SchemaVersion: 2
+TimeScale: 10.0
+Entities:
+  - Guid: 7930000000000000001
+    Components:
+      Metadata:
+        Guid: 7930000000000000001
+        Name: Black hole
+        TypeTag: BlackHole
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      BlackHole:
+        Mass: 1.98847e+36
+        Spin: 0
+        Charge: 0
+        SpinAxis: [0, 1, 0]
+  - Guid: 7930000000000000002
+    Components:
+      Metadata:
+        Guid: 7930000000000000002
+        Name: Moon
+        TypeTag: Sphere
+      Transform:
+        Position: [9.0e+10, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Sphere:
+        Radius: 1.0e+6
+        Spin: 0
+        Color: [0.7, 0.65, 0.6]
+        SpinAxis: [0, 1, 0]
+        TexturePath: ""
+      GeodesicBody:
+        BlackHole: 7930000000000000001
+        Launch: Raindrop
+        Retrograde: false
+        LaunchVelocity: [0, 0, 0]
+      TidalResponse:
+        Torque: true
+        Scale: 1
+        Cohesion: Rigid
+        CriticalFactor: 4.18879
+        Density: 5500
+        Breakup: true
+        FragmentsPerAxis: 2

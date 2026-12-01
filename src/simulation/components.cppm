@@ -66,13 +66,26 @@ export namespace MoleHole
         return MakeWormholeParams(mouth.ThroatRadius, mouth.Length, mouth.LensingWidth);
     }
 
-    // How a rigid body responds to tidal forces (docs/notes/tidal_forces.md §6). Without this component a dynamic
-    // body with gravity feels the full gravity-gradient torque; Scale above 1 exaggerates it for demonstrations (not
-    // physical), 0 or Torque = false switch it off.
+    // What holds a body together against tides (docs/notes/tidal_forces.md §7): the strongest tidal stretch it survives
+    // is a multiple of G ρ. Rigid: 4π/3, where the tidal pull at the surface equals the surface gravity. Fluid: 0.566,
+    // the synchronous Roche ellipsoid. Custom: CriticalFactor.
+    enum class TidalCohesion : std::int32_t { Rigid = 0, Fluid = 1, Custom = 2 };
+
+    // How a body responds to tidal forces (docs/notes/tidal_forces.md §6 and §7). Without this component a dynamic
+    // body with gravity feels the full gravity-gradient torque and is never checked against its Roche limit.
+    //   Torque, Scale: the gravity-gradient torque on a rigid body; Scale above 1 exaggerates it (not physical).
+    //   Cohesion, CriticalFactor, Density: the Roche check of rigid and geodesic bodies; Stress is the last
+    //   λ / λ_crit. Breakup: past the limit (Stress >= 1) the body falls apart into FragmentsPerAxis³ fragments.
     struct TidalResponseComponent
     {
         bool Torque{true};
         double Scale{1.0};
+        TidalCohesion Cohesion{TidalCohesion::Rigid};
+        double CriticalFactor{4.18879}; // λ_crit / (G ρ) for Cohesion = Custom
+        double Density{0.0};            // kg/m³; 0 = the RigidBody's mass over the body's volume
+        bool Breakup{false};
+        int FragmentsPerAxis{2};
+        double Stress{0.0}; // runtime: λ / λ_crit at the last tick, 0 when it cannot be checked
     };
 
     struct SphereComponent
@@ -418,6 +431,18 @@ namespace MoleHole
                     GPP::Field("Torque", &TidalResponseComponent::Torque, {.Label = "Gravity-gradient torque"}),
                     GPP::Field("Scale", &TidalResponseComponent::Scale,
                                {.Label = "Strength × (1 = physical)", .Min = 0.0, .Speed = 0.1}),
+                    GPP::Field("Cohesion", &TidalResponseComponent::Cohesion,
+                               {.Label = "Held together as", .Options = {"Rigid", "Fluid", "Custom"}}),
+                    GPP::Field("CriticalFactor", &TidalResponseComponent::CriticalFactor,
+                               {.Label = "λ_crit / Gρ", .Min = 0.0, .Speed = 0.01, .VisibleField = "Cohesion", .VisibleMask = 1u << 2}),
+                    GPP::Field("Density", &TidalResponseComponent::Density,
+                               {.Label = "Density kg/m³ (0 = mass / volume)", .Min = 0.0, .Speed = 10.0}),
+                    GPP::Field("Breakup", &TidalResponseComponent::Breakup, {.Label = "Break up past the Roche limit"}),
+                    GPP::Field("FragmentsPerAxis", &TidalResponseComponent::FragmentsPerAxis,
+                               {.Label = "Fragments per axis", .Min = 2, .Max = 4}),
+                    GPP::Computed<TidalResponseComponent, double>(
+                        "Stress", [](const TidalResponseComponent& c) { return c.Stress; }, nullptr,
+                        {.Label = "Tidal stress λ / λ_crit", .Format = "%.3f"}),
                 }});
 
             GPP::RegisterComponent<SphereComponent>("Sphere", GPP::ComponentDescription<SphereComponent>{

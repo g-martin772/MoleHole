@@ -78,6 +78,7 @@ export namespace MoleHole
         }
 
         void SetGravityMultiplier(float multiplier) noexcept { m_GravityMultiplier.store(multiplier, std::memory_order_relaxed); }
+        [[nodiscard]] float GetGravityMultiplier() const noexcept { return m_GravityMultiplier.load(std::memory_order_relaxed); }
         void SetPrecision(GPP::Units::Precision precision) noexcept
         {
             m_Precision.store(GPP::Units::CpuSupports(precision) ? precision : GPP::Units::Precision::F64,

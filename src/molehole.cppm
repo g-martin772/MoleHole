@@ -22,6 +22,7 @@ export import :Simulation.NBody;
 export import :Simulation.BodyRotation;
 export import :Simulation.TidalReadout;
 export import :Simulation.TidalTorque;
+export import :Simulation.TidalBreakup;
 export import :Simulation.ObserverReadout;
 export import :Simulation.OrbitTools;
 export import :Simulation.ObjectPaths;

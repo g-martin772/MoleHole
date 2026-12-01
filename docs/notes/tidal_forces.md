@@ -16,7 +16,7 @@ Stages:
 | 2 | Readout (camera window, HUD), tensor glyph overlay, Tidal Stretch node | done |
 | 3a | Gravity-gradient torque on rigid bodies | done (§6) |
 | 3b | Spaghettification: jointed composites in the body's local frame (needs joints in gpp) | planned |
-| 4 | Roche check and break-up into fragment geodesic bodies | planned |
+| 4 | Roche check and break-up into fragment geodesic bodies | done (§7) |
 | 5 | Equilibrium ocean tide on terrain with an ocean | planned |
 
 Conventions follow `observers.md`: G = c = 1, Boyer–Lindquist coordinates, units of the hole's mass M.
@@ -214,6 +214,58 @@ without gravity get none.
 - PhysX still integrates the translation with the Newtonian force of the gravity module.
 - There is no torque from a wormhole. Its tidal tensor exists (§5), but the gravity module has no wormhole term, and a
   body at rest there feels nothing anyway.
+
+## 7. Stage 4: the Roche check and break-up
+
+Code:
+- `src/simulation/tidal_breakup.cppm` (`:Simulation.TidalBreakup`): `CriticalTidalStretch`, `BodyRadius`,
+  `BodyDensity`, `FragmentOffsets`, `FragmentGuid`, and `TidalBreakupModule` (phase PostSim, registered in
+  `MakeAppSimulationModules` and the headless modules of `--simulate` and `--replay`)
+- the Roche fields of `TidalResponseComponent`
+- the "Roche stress" line of the HUD body labels
+
+Tests: `tests/unit/simulation/tidal_breakup_tests.cpp`. Scene: `templates/roche.yaml`.
+
+**The check.** Every body with a `TidalResponse` that can be checked gets a stress λ/λ_crit each tick:
+- λ is its strongest tidal stretch: the geodesic body's tensor (`BodyTidalSample`), or for a dynamic rigid body the
+  field of §6 (`RigidBodyTidalTensor`, scaled like the gravity force).
+- λ_crit = k G ρ (`tidal_effects_references.md` §3): k = 4π/3 for a rigid body, where the tidal pull at the surface
+  equals the surface gravity; k = 2 × 0.0901 π = 0.566 for a fluid one (the synchronous Roche ellipsoid); or a custom
+  k. Against a Newtonian λ = 2GM/d³ these give the classical d = 1.26 and 2.455 R_M (ρ_M/ρ)^⅓ (tested).
+- ρ is the component's `Density`, or the RigidBody's mass over the volume of the body's Sphere (or of its collider).
+  A body without a density, and a geodesic body that is not in free fall, show no stress.
+
+**The break-up.** With `Breakup` on and stress ≥ 1, the body is replaced at the end of the tick by k³ fragments
+(`FragmentsPerAxis` k = 2 to 4). They are spheres of radius R/k in a cube aligned with the stretch axis, so they touch
+without reaching past the body, and each carries a k³-th of the mass. They keep the body's look (its Sphere), its
+`TidalResponse` (with Breakup off: debris never breaks again, or it would cascade without end), and its velocity at
+their own place:
+- a rigid body's fragments get v + ω × r through a `VelocityComponent`;
+- a geodesic body's fragments are geodesic bodies of the same hole launched with its velocity relative to the local
+  ZAMO.
+
+This is the frozen-in approximation (§4 there). The energy spread of the debris is not put in by hand; it comes from
+the depths at which the fragments sit, ΔE ≈ (GM/r²) R across the body. Fragment guids are hashed from the body's, so
+a replay breaks up identically.
+
+**Validation.**
+- The constants reproduce the classical rigid and fluid Roche distances.
+- A rigid body 10% outside its Roche distance from a solar-mass hole reads stress (1/1.1)³ and stays whole. 10% inside,
+  it breaks into 8 fragments that conserve its mass, are centred where it was and move with its velocity. They stay
+  debris on later ticks, though each is still past the limit.
+- A geodesic body on a circular orbit inside the limit breaks up, and its fragments' specific energies span
+  (M/r²) R (in c², lengths in M) to 2%.
+- In `templates/roche.yaml` the falling moon breaks at stress 1.00 at 5.5 × 10¹⁰ m. The predicted rigid Roche distance
+  is 5.57 × 10¹⁰ m (headless `--simulate`).
+
+**Limitations.**
+- One break-up into a fixed number of equal fragments, not a continuous fluid disruption. Partial disruption (stripping
+  only the outer layers) is not modelled.
+- The criterion is the quasi-static one, first order in the body's size. Its own rotation and its self-gravity profile
+  only enter through the choice of k.
+- The fragments' spin is not kept for geodesic bodies (they have no spin). A rigid body's fragments inherit its
+  angular velocity.
+- N-body bodies (`NBodyComponent`) are not checked.
 
 ## Review (2026-11-30)
 

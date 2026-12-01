@@ -8,6 +8,7 @@ import :Simulation.NBody;
 import :Simulation.BodyRotation;
 import :Simulation.ScriptRuntime;
 import :Simulation.GraphModule;
+import :Simulation.TidalBreakup;
 
 export namespace MoleHole
 {
@@ -20,10 +21,11 @@ export namespace MoleHole
         std::shared_ptr<GeodesicSimulationModule> Geodesics;
         std::shared_ptr<NBodySimulationModule> NBody;
         std::shared_ptr<BodyRotationModule> Rotation;
+        std::shared_ptr<TidalBreakupModule> Breakup;
 
         [[nodiscard]] std::vector<std::shared_ptr<GPP::ISimulationModule>> All() const
         {
-            return {Graphs, Scripts, Gravity, Physics, Geodesics, NBody, Rotation};
+            return {Graphs, Scripts, Gravity, Physics, Geodesics, NBody, Rotation, Breakup};
         }
 
         void Attach(GPP::SimulationRunner& runner) const
@@ -47,6 +49,7 @@ export namespace MoleHole
         modules.Geodesics = std::make_shared<GeodesicSimulationModule>(logger);
         modules.NBody = std::make_shared<NBodySimulationModule>(logger);
         modules.Rotation = std::make_shared<BodyRotationModule>();
+        modules.Breakup = std::make_shared<TidalBreakupModule>(modules.Physics, modules.Gravity, logger);
         modules.Scripts = MakeScriptModule(assets, render);
         GraphSimulationModule::Options graphs{.OnPrint = std::move(onPrint), .Render = std::move(render)};
         if (trace) graphs.Trace = std::move(trace);

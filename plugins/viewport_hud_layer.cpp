@@ -270,6 +270,12 @@ namespace
                     }
                     lines.push_back(std::move(line));
                 }
+                // Stage 4 (docs/notes/tidal_forces.md §7): how close the body is to its Roche limit
+                if (const auto* response = scene.Registry().try_get<const TidalResponseComponent>(entity); response && response->Stress > 0.0)
+                {
+                    lines.push_back(std::format("Roche stress {:.2f}{}", response->Stress,
+                                                response->Stress >= 1.0 ? (response->Breakup ? "  breaking up" : "  past the limit") : ""));
+                }
 
                 const std::string& name = metadata.Name.empty() ? metadata.TypeTag : metadata.Name;
                 float panelWidth = padding * 2.0f + ImGui::CalcTextSize(name.c_str()).x;
