@@ -19,6 +19,9 @@ struct BodyData
     vec4 terrain;         // render units: height of black, height of white, detail amplitude, detail scale
     vec4 terrainSeed;     // xyz: noise offset; w: 1 = the body has a Terrain
     vec4 ring;            // inner radius, outer radius (0: none), strip slot, opacity
+    vec4 tideA;           // ocean tide, body frame, render units: Txx, Tyy, Tzz, Txy (sea level n·T·n, terrain.glsl)
+    vec4 tideB;           // Txz, Tyz, highest and lowest sea level
+    vec4 tideC;           // rgb: dry floor tint; w = 1: an ocean world (tide without a Terrain)
 };
 
 layout(set = 0, binding = 17, std430) readonly buffer BodyBlock { BodyData u_bodies[]; };
@@ -433,13 +436,16 @@ vec3 shadeBodySurface(int i, vec3 N, vec3 rayDir, float hitDistance, vec3 baseCo
     vec3 albedo = baseColor * body.tint.rgb
                   * sampleBodyMap(body.maps.x, uv, footprint, radius, cosIncidence, vec4(1.0)).rgb;
 
-    // Relief from the Terrain, then the normal map on top; water is flat and takes the glossy roughness
+    // Relief from the Terrain, then the normal map on top; water follows the tide's slope (flat without one) and takes
+    // the glossy roughness
     bool water = hasTerrain(body) && terrainIsWater(body, n, radius, footprint);
     vec3 relief = n;
-    if (hasTerrain(body) && !water) {
+    if (hasTerrain(body)) {
         relief = terrainNormal(body, n, radius, footprint);
         N = quatRotate(body.orientation, relief);
     }
+    // An ocean world: the water is its plain colour over the floor, the floor shows the map where the tide leaves it dry
+    if (body.tideC.w > 0.5) albedo = water ? baseColor * body.tint.rgb : albedo * body.tideC.rgb;
 
     // Tangent frame in the body frame: east = cross(+Y, n), north = cross(n, east); degenerate at the poles.
     vec3 east = vec3(n.z, 0.0, -n.x);

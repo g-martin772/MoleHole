@@ -1,0 +1,97 @@
+# The approach to Interstellar's wormhole (templates/wormhole.yaml, docs/notes/wormhole.md): the camera flies in a
+# straight line from 40 km to 1.3 km from mouth A in 10 s, always looking at it. The other side (B's universe, its
+# sky and the blue planet) grows until it fills the view; the red planet behind A stays an Einstein ring around the
+# rim. (Scene cameras do not cross throats yet; the free-fly viewport camera does.)
+Scene: Wormhole approach
+SchemaVersion: 2
+TimeScale: 1.0
+Entities:
+  - Guid: 7920000000000000001
+    Components:
+      Metadata:
+        Guid: 7920000000000000001
+        Name: Mouth A (our universe)
+        TypeTag: Wormhole
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Wormhole:
+        ThroatRadius: 1000
+        Length: 10
+        LensingWidth: 50
+        Exit: 7920000000000000002
+        Sky: ""
+        FarSky: ""
+  - Guid: 7920000000000000002
+    Components:
+      Metadata:
+        Guid: 7920000000000000002
+        Name: Mouth B (the far universe)
+        TypeTag: Wormhole
+      Transform:
+        Position: [1.0e+9, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Wormhole:
+        ThroatRadius: 1000
+        Length: 10
+        LensingWidth: 50
+        Exit: 7920000000000000001
+        Sky: assets/backgrounds/MilkyWayTrue.hdr
+        FarSky: ""
+  - Guid: 7920000000000000003
+    Components:
+      Metadata:
+        Guid: 7920000000000000003
+        Name: Blue planet (far universe)
+        TypeTag: Sphere
+      Transform:
+        Position: [1.0e+9, 0, -70000]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Sphere:
+        Radius: 20000
+        Spin: 0
+        Color: [0.2, 0.45, 1]
+        SpinAxis: [0, 1, 0]
+        TexturePath: ""
+  - Guid: 7920000000000000004
+    Components:
+      Metadata:
+        Guid: 7920000000000000004
+        Name: Red planet (our universe)
+        TypeTag: Sphere
+      Transform:
+        Position: [0, 0, -80000]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Sphere:
+        Radius: 3000
+        Spin: 0
+        Color: [1, 0.3, 0.15]
+        SpinAxis: [0, 1, 0]
+        TexturePath: ""
+  - Guid: 7920000000000000005
+    Components:
+      Metadata:
+        Guid: 7920000000000000005
+        Name: Camera
+        TypeTag: Camera
+      Transform:
+        Position: [0, 0, 40000]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Camera:
+        Fov: 60
+        NearPlane: 1
+        FarPlane: 1.0e+15
+        Primary: true
+      Scripts:
+        - Name: waypoint_path
+          Props:
+            Points: "0 0 40000; 0 0 1300"
+            Duration: 10
+            Mode: 0
+            Ease: "smoothstep"
+            Target: 7920000000000000001

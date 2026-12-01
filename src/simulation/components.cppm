@@ -163,6 +163,32 @@ export namespace MoleHole
         int Seed{1};
     };
 
+    // The equilibrium ocean tide of a body (docs/notes/tidal_forces.md §8): the sea surface is an equipotential of the
+    // body's gravity and the tidal field E it feels, h(n) = -LoveFactor R² (n·E·n) / (2 g) above the radius. Works with
+    // a Terrain that has an Ocean, or alone: an ocean world whose floor lies Depth below the radius.
+    // TidalLock turns the body (its Surface) to face what pulls on it, rocking by LibrationAmplitude with
+    // LibrationPeriod: the bulge stays with the field, so it sweeps back and forth across the surface (Thorne's
+    // explanation of Miller's waves; the amplitude is a project choice, see the notes).
+    struct OceanTideComponent
+    {
+        double SurfaceGravity{9.80665}; // m/s²
+        double LoveFactor{1.0};         // (1 + k₂ - h₂): 1 for a rigid planet, about 0.7 for the Earth
+        double MaxHeight{0.0};          // m: clamp on the largest |h|, the shape is kept; 0 = none
+        double Depth{4000.0};           // m: the ocean floor below the radius when the body has no Terrain
+        glm::vec3 FloorColor{0.55f, 0.45f, 0.35f}; // tints the albedo where the floor of an ocean world lies dry
+        bool TidalLock{false};
+        double LibrationAmplitude{0.0}; // degrees about the spin axis
+        double LibrationPeriod{3600.0}; // s of the body's own time
+        // Runtime, not saved: the tide tensor T in world axes (m), h(n) = n·T·n, as xx, yy, zz, xy, xz, yz
+        std::array<double, 6> Tide{};
+        double Highest{0.0};       // m: highest and lowest sea level (the lowest may lie below the floor: dry there)
+        double Lowest{0.0};
+        double Offset{0.0};        // m: level shift that conserves the water of an ocean world (in Tide's diagonal)
+        double WetFraction{1.0};   // share of the surface under water
+        bool Clamped{false};       // T was scaled down to MaxHeight
+        double LibrationTime{0.0}; // s of the body's time since the start
+    };
+
     // A flat ring system in the sphere's equatorial plane (perpendicular to SpinAxis). The texture is a radial strip:
     // u runs from InnerRadius to OuterRadius, colour in rgb and coverage in alpha. Defaults: Saturn's C ring inner
     // edge to A ring outer edge (NASA Saturnian Rings Fact Sheet, docs/notes/interstellar_planets.md §5).
@@ -443,6 +469,39 @@ namespace MoleHole
                     GPP::Computed<TidalResponseComponent, double>(
                         "Stress", [](const TidalResponseComponent& c) { return c.Stress; }, nullptr,
                         {.Label = "Tidal stress λ / λ_crit", .Format = "%.3f"}),
+                }});
+
+            GPP::RegisterComponent<OceanTideComponent>("OceanTide", GPP::ComponentDescription<OceanTideComponent>{
+                .DisplayName = "Ocean Tide",
+                .Fields = {
+                    GPP::Field("SurfaceGravity", &OceanTideComponent::SurfaceGravity,
+                               {.Label = "Surface gravity m/s²", .Min = 1e-3, .Speed = 0.01}),
+                    GPP::Field("LoveFactor", &OceanTideComponent::LoveFactor,
+                               {.Label = "1 + k₂ - h₂", .Min = 0.0, .Max = 3.0, .Speed = 0.01}),
+                    GPP::Field("MaxHeight", &OceanTideComponent::MaxHeight,
+                               {.Label = "Clamp |h| (0 = none)", .Min = 0.0, .Speed = 100.0, .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Field("Depth", &OceanTideComponent::Depth,
+                               {.Label = "Ocean depth (no Terrain)", .Min = 0.0, .Speed = 10.0, .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Field("FloorColor", &OceanTideComponent::FloorColor,
+                               {.Label = "Dry floor colour (no Terrain)", .Kind = GPP::FieldKind::Color}),
+                    GPP::Field("TidalLock", &OceanTideComponent::TidalLock, {.Label = "Tidally locked"}),
+                    GPP::Field("LibrationAmplitude", &OceanTideComponent::LibrationAmplitude,
+                               {.Label = "Rocking amplitude ° (locked)", .Min = 0.0, .Max = 45.0, .Speed = 0.001, .Format = "%.4f"}),
+                    GPP::Field("LibrationPeriod", &OceanTideComponent::LibrationPeriod,
+                               {.Label = "Rocking period (locked)", .Min = 1.0, .Speed = 10.0, .Dim = GPP::Units::Dimension::Time}),
+                    GPP::Computed<OceanTideComponent, double>(
+                        "Highest", [](const OceanTideComponent& c) { return c.Highest; }, nullptr,
+                        {.Label = "Highest sea level", .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Computed<OceanTideComponent, double>(
+                        "Lowest", [](const OceanTideComponent& c) { return c.Lowest; }, nullptr,
+                        {.Label = "Lowest sea level", .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Computed<OceanTideComponent, double>(
+                        "WetFraction", [](const OceanTideComponent& c) { return c.WetFraction; }, nullptr,
+                        {.Label = "Surface under water", .Format = "%.3f"}),
+                    GPP::Computed<OceanTideComponent, std::string>(
+                        "TideStatus", [](const OceanTideComponent& c) -> std::string
+                        { return c.Clamped ? "Clamped to the maximum height" : "Equilibrium tide"; },
+                        nullptr, {.Label = "Status"}),
                 }});
 
             GPP::RegisterComponent<SphereComponent>("Sphere", GPP::ComponentDescription<SphereComponent>{

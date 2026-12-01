@@ -147,3 +147,13 @@ curved limb with haze and relief against the sky. See `atmospheres.md` §8.
 
 *The code statements were read in the files listed at the top. The height map credit line and file facts come from
 `texture_sources.md`.*
+
+## Ocean tides and flat floors (M3 stage 5)
+
+- Without a height map the land is flat at `HeightMin` (it used to be flat at 0). Every Terrain in the templates has
+  a height map. Ocean worlds (an `OceanTide` without a Terrain) use this for their floor.
+- The sea is no longer always at the radius: `seaLevel` adds the equilibrium tide n·T·n (`tidal_forces.md` §8), and
+  water takes the tide's slope as its normal.
+- A ray that reaches the lowest bounding shell is a hit there. A surface flat at the lowest height, an ocean world's
+  dry floor, used to leave the march a rounding error above it and show the sky through the surface as black speckles.
+

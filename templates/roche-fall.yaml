@@ -1,0 +1,91 @@
+# The Roche break-up seen from beside the moon (templates/roche.yaml, docs/notes/tidal_forces.md §7): the moon starts
+# at 6.0 × 10¹⁰ m, just outside its rigid Roche distance of 5.57 × 10¹⁰ m, falling freely towards the 10⁶ M☉ hole.
+# The camera is a Geodesic Body too, released 30 000 km to the side, so it falls alongside and watches the moon break
+# into 8 fragments about a minute later, and the debris start to drift apart as the tide grows on the way in.
+Scene: Roche limit (falling camera)
+SchemaVersion: 2
+TimeScale: 10.0
+Entities:
+  - Guid: 7930000000000000001
+    Components:
+      Metadata:
+        Guid: 7930000000000000001
+        Name: Black hole
+        TypeTag: BlackHole
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      BlackHole:
+        Mass: 1.98847e+36
+        Spin: 0
+        Charge: 0
+        SpinAxis: [0, 1, 0]
+  - Guid: 7930000000000000002
+    Components:
+      Metadata:
+        Guid: 7930000000000000002
+        Name: Moon
+        TypeTag: Sphere
+      Transform:
+        Position: [6.0e+10, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Sphere:
+        Radius: 1.0e+6
+        Spin: 0
+        Color: [1, 1, 1]
+        SpinAxis: [0, 1, 0]
+        TexturePath: ""
+      Surface:
+        Albedo: assets/textures/moon/albedo_8k.jpg
+        RoughnessFactor: 1
+      GeodesicBody:
+        BlackHole: 7930000000000000001
+        Launch: Raindrop
+        Retrograde: false
+        LaunchVelocity: [0, 0, 0]
+      TidalResponse:
+        Torque: true
+        Scale: 1
+        Cohesion: Rigid
+        CriticalFactor: 4.18879
+        Density: 5500
+        Breakup: true
+        FragmentsPerAxis: 2
+  - Guid: 7930000000000000003
+    Components:
+      Metadata:
+        Guid: 7930000000000000003
+        Name: Camera
+        TypeTag: Camera
+      Transform:
+        Position: [6.0e+10, 0, 3.0e+7]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Camera:
+        Fov: 12
+        NearPlane: 100
+        FarPlane: 1.0e+15
+        Primary: true
+      GeodesicBody:
+        BlackHole: 7930000000000000001
+        Launch: Raindrop
+        Retrograde: false
+        LaunchVelocity: [0, 0, 0]
+  - Guid: 7930000000000000004
+    Components:
+      Metadata:
+        Guid: 7930000000000000004
+        Name: Sun
+        TypeTag: Light
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Light:
+        Kind: Directional
+        Color: [1, 0.97, 0.92]
+        Intensity: 5.0
+        Direction: [0.5, 0.4, 0.77]
+        ReferenceDistance: 1.495978707e11

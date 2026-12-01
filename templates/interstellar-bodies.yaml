@@ -69,6 +69,17 @@ Entities:
         Launch: Orbiting
         Retrograde: false
         LaunchVelocity: [0, 0, 0]
+      # Equilibrium tide in Gargantua's field (docs/notes/tidal_forces.md §8): +197 km under Gargantua and opposite,
+      # -131 km out of the orbital plane. Locked, rocking 0.218° once an hour of its own time: the bulge sweeps +-1 km
+      # across the surface, the film's waves. 200 km deep so the ocean covers the planet as in the film.
+      OceanTide:
+        SurfaceGravity: 12.75
+        LoveFactor: 1.0
+        MaxHeight: 0
+        Depth: 200000
+        TidalLock: true
+        LibrationAmplitude: 0.2183
+        LibrationPeriod: 3600
   - Guid: 7300000000000000003
     Components:
       Metadata:

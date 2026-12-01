@@ -217,6 +217,7 @@ build/MoleHole --export-image pipeline.png --set debug.stage=Mosaic
 |---|---|
 | Transform | position, rotation, scale |
 | BlackHole | mass (kg), spin range, spin a*, spin gap, charge theory (Maxwell / Bronnikov), charge q*, spin axis; derived r_g, horizon, ISCO, effective a* |
+| OceanTide | the equilibrium ocean tide of a body: surface gravity, Love factor 1 + k₂ − h₂, height clamp; without a Terrain an ocean world of the given depth (the tide conserves its water, the dry floor takes the floor colour); tidal lock with rocking amplitude and period. Readouts: highest and lowest sea level, share under water; docs/notes/tidal_forces.md §8, `templates/ocean-tide.yaml` |
 | TidalResponse | how a body responds to tidal forces: gravity-gradient torque on/off and a strength multiplier (1 = physical); the Roche check (held together as rigid / fluid / custom, density) with its stress λ/λ_crit, and break-up into fragments past the limit. Without it a dynamic body feels the physical torque and is not checked; docs/notes/tidal_forces.md §6–7, `templates/roche.yaml` |
 | Wormhole | one mouth of a traversable (Dneg) wormhole: throat radius ρ, length 2a, lensing width W, exit mouth, sky of this side, sky beyond an unpaired mouth; derived mass parameter M and lensing region radius. Fly the camera into the throat to come out of the exit mouth; see docs/notes/wormhole.md and `templates/wormhole.yaml` |
 | Sphere | radius (m), spin, color, spin axis, texture |

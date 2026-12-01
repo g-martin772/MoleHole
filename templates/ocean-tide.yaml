@@ -1,0 +1,86 @@
+# The equilibrium ocean tide (docs/notes/tidal_forces.md §8) on a small ocean world: R = 2000 km, g = 2 m/s², 2 × 10¹¹ m
+# from a 10⁶ M☉ black hole (off screen, at the origin). The hole's tidal stretch E = 2GM/r³ = 3.3 × 10⁻⁸ s⁻² raises the
+# sea R² E / (2g) = 33 km towards and away from it and lowers it 17 km in between. The ocean is only 5 km deep, so the
+# water gathers into two caps under the bulges and leaves the floor dry around the rest (the tide conserves the water).
+# The planet is tidally locked and rocks 25° about its spin axis every 6 s (a demonstration amplitude: Miller's planet
+# needs only 0.22° for its ±1 km waves). The caps stay with the field, facing the hole, while the cratered floor rocks
+# underneath them. The floor map is the Moon's (assets/textures, tools/fetch_textures.py).
+Scene: Ocean tide
+SchemaVersion: 2
+TimeScale: 1.0
+Entities:
+  - Guid: 7940000000000000001
+    Components:
+      Metadata:
+        Guid: 7940000000000000001
+        Name: Black hole
+        TypeTag: BlackHole
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      BlackHole:
+        Mass: 1.98847e+36
+        Spin: 0
+        Charge: 0
+        SpinAxis: [0, 1, 0]
+  - Guid: 7940000000000000002
+    Components:
+      Metadata:
+        Guid: 7940000000000000002
+        Name: Ocean world
+        TypeTag: Sphere
+      Transform:
+        Position: [2.0e+11, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Sphere:
+        Radius: 2.0e+6
+        Spin: 0
+        Color: [0.12, 0.3, 0.55]
+        SpinAxis: [0, 1, 0]
+        TexturePath: ""
+      Surface:
+        Albedo: assets/textures/moon/albedo_8k.jpg
+        RoughnessFactor: 0.9
+        GlossyRoughness: 0.25
+      OceanTide:
+        SurfaceGravity: 2.0
+        LoveFactor: 1.0
+        MaxHeight: 0
+        Depth: 5000
+        FloorColor: [5.0, 1.7, 0.62]
+        TidalLock: true
+        LibrationAmplitude: 25
+        LibrationPeriod: 6
+  - Guid: 7940000000000000003
+    Components:
+      Metadata:
+        Guid: 7940000000000000003
+        Name: Sun
+        TypeTag: Light
+      Transform:
+        Position: [0, 0, 0]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Light:
+        Kind: Directional
+        Color: [1, 0.97, 0.92]
+        Intensity: 5.0
+        Direction: [0.35, 0.45, 0.82]
+        ReferenceDistance: 1.495978707e11
+  - Guid: 7940000000000000004
+    Components:
+      Metadata:
+        Guid: 7940000000000000004
+        Name: Camera
+        TypeTag: Camera
+      Transform:
+        Position: [2.0e+11, 0, 7.0e+6]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Camera:
+        Fov: 45
+        NearPlane: 100
+        FarPlane: 1.0e+15
+        Primary: true

@@ -7,6 +7,7 @@ import :Simulation.GeodesicBodies;
 import :Simulation.NBody;
 import :Simulation.BodyRotation;
 import :Simulation.TidalBreakup;
+import :Simulation.OceanTide;
 
 export namespace MoleHole
 {
@@ -38,7 +39,7 @@ export namespace MoleHole
         auto gravity = std::make_shared<GravitySimulationModule>(physics, dispatcher, logger);
         return {gravity, physics, std::make_shared<GeodesicSimulationModule>(logger),
                 std::make_shared<NBodySimulationModule>(logger), std::make_shared<BodyRotationModule>(),
-                std::make_shared<TidalBreakupModule>(physics, gravity, logger)};
+                std::make_shared<TidalBreakupModule>(physics, gravity, logger), std::make_shared<OceanTideModule>()};
     }
 
     [[nodiscard]] int RunReplay(const ReplayArgs& args)

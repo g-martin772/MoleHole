@@ -225,6 +225,7 @@ export namespace MoleHole
             const auto* metadata = registry.try_get<const GPP::MetadataComponent>(entity);
             const std::string name = metadata && !metadata->Name.empty() ? metadata->Name : std::string("Body");
             const auto* sphere = registry.try_get<const SphereComponent>(entity);
+            const auto* surface = registry.try_get<const SurfaceComponent>(entity);
             const auto* rigid = registry.try_get<const GPP::RigidBodyComponent>(entity);
             const auto* collider = registry.try_get<const GPP::ColliderComponent>(entity);
             const auto* geodesic = registry.try_get<const GeodesicBodyComponent>(entity);
@@ -262,6 +263,7 @@ export namespace MoleHole
             }
             // Copies of what the fragments inherit, before the body (and the component pointers) go away
             const std::optional<SphereComponent> sphereCopy = sphere ? std::optional(*sphere) : std::nullopt;
+            const std::optional<SurfaceComponent> surfaceCopy = surface ? std::optional(*surface) : std::nullopt;
             const std::optional<GPP::RigidBodyComponent> rigidCopy = rigid ? std::optional(*rigid) : std::nullopt;
             const std::optional<GPP::ColliderComponent> colliderCopy = collider ? std::optional(*collider) : std::nullopt;
             const std::optional<GeodesicBodyComponent> geodesicCopy = geodesic ? std::optional(*geodesic) : std::nullopt;
@@ -278,6 +280,7 @@ export namespace MoleHole
                 SphereComponent fragmentSphere = sphereCopy.value_or(SphereComponent{});
                 fragmentSphere.Radius = fragmentRadius;
                 registry.emplace<SphereComponent>(created, fragmentSphere);
+                if (surfaceCopy) registry.emplace<SurfaceComponent>(created, *surfaceCopy);
                 registry.emplace<TidalResponseComponent>(created, debris);
                 if (geodesicCopy)
                 {

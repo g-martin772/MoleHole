@@ -7,6 +7,7 @@ import glm;
 import GPP;
 import :Simulation.Components;
 import :Simulation.Wormholes;
+import :Simulation.OceanTide;
 import :Rendering.Data;
 import :Rendering.Frame;
 import :Simulation.ObserverReadout;
@@ -49,8 +50,13 @@ export namespace MoleHole
         glm::vec4 Terrain{0.0f};       // render units: height of black, height of white, detail amplitude, detail scale
         glm::vec4 TerrainSeed{0.0f};   // xyz: noise offset from the seed; w: 1 = the body has a Terrain
         glm::vec4 Ring{0.0f};          // inner radius, outer radius (render units; 0 = none), strip slot, opacity
+        // Ocean tide (OceanTideComponent): sea level n·T·n above the radius, T in the body frame, render units;
+        // TideA = (Txx, Tyy, Tzz, Txy), TideB = (Txz, Tyz, highest, lowest sea level)
+        glm::vec4 TideA{0.0f};
+        glm::vec4 TideB{0.0f};
+        glm::vec4 TideC{0.0f}; // rgb: the dry floor's tint; w = 1 for an ocean world (a tide without a Terrain)
     };
-    static_assert(sizeof(BodyGpu) == 256);
+    static_assert(sizeof(BodyGpu) == 304);
 
     inline void FillTerrainGpu(BodyGpu& gpu, const TerrainComponent& terrain, const BodyTextureSlotFn& slotFor,
                                const double lengthUnitM)
@@ -68,6 +74,38 @@ export namespace MoleHole
     }
     static_assert(offsetof(BodyGpu, Maps) == 16);
     static_assert(offsetof(BodyGpu, Material) == 48);
+
+    // The ocean tide in the body frame: T_body = Rᵀ T_world R with R the body's orientation. A body without a Terrain
+    // becomes an ocean world: flat floor Depth below the radius, water above it (docs/notes/tidal_forces.md §8).
+    inline void FillTideGpu(BodyGpu& gpu, const OceanTideComponent& tide, const OceanTideState& state, const bool hasTerrain,
+                            const double lengthUnitM)
+    {
+        const auto& t = state.Tide;
+        const glm::dmat3 world(glm::dvec3(t[0][0], t[1][0], t[2][0]), glm::dvec3(t[0][1], t[1][1], t[2][1]),
+                               glm::dvec3(t[0][2], t[1][2], t[2][2]));
+        const glm::dvec4 q(gpu.Orientation);
+        // Columns: the body axes in the world
+        const auto rotate = [&](const glm::dvec3& v)
+        {
+            const glm::dvec3 u(q.x, q.y, q.z);
+            const glm::dvec3 t = 2.0 * glm::cross(u, v);
+            return v + q.w * t + glm::cross(u, t);
+        };
+        const glm::dmat3 r(rotate({1.0, 0.0, 0.0}), rotate({0.0, 1.0, 0.0}), rotate({0.0, 0.0, 1.0}));
+        const glm::dmat3 body = glm::transpose(r) * world * r;
+        const auto length = [lengthUnitM](const double metres) { return static_cast<float>(metres / lengthUnitM); };
+        gpu.TideA = {length(body[0][0]), length(body[1][1]), length(body[2][2]), length(body[1][0])};
+        gpu.TideB = {length(body[2][0]), length(body[2][1]), length(state.Highest), length(state.Lowest)};
+        if (!hasTerrain)
+        {
+            gpu.Flags.y = -1;
+            gpu.Flags.z = 1;
+            gpu.Flags.w = 1;
+            gpu.Terrain = {length(-tide.Depth), length(-tide.Depth), 0.0f, 1.0f};
+            gpu.TerrainSeed = {0.0f, 0.0f, 0.0f, 1.0f};
+            gpu.TideC = glm::vec4(tide.FloorColor, 1.0f);
+        }
+    }
 
     enum BodyMap : int { kAlbedoMap = 0, kNormalMap = 1, kRoughnessMap = 2, kEmissiveMap = 3 };
 
@@ -290,6 +328,20 @@ export namespace MoleHole
             {
                 FillTerrainGpu(gpu, *terrain, slotFor, lengthUnitM);
             }
+            // The tide afresh from this snapshot (stills run no simulation); a locked body turned to face its hole
+            double surfaceAngle = surface ? surface->RotationAngle : 0.0;
+            if (const auto* tide = registry.try_get<const OceanTideComponent>(entity))
+            {
+                if (const auto state = EvaluateOceanTide(scene, entity, *tide, sphere))
+                {
+                    if (state->LockedAngle && surface)
+                    {
+                        surfaceAngle = *state->LockedAngle;
+                        gpu.Orientation = BodyOrientation(sphere.SpinAxis, surfaceAngle + glm::radians(static_cast<double>(surface->PrimeMeridian)));
+                    }
+                    FillTideGpu(gpu, *tide, *state, registry.all_of<TerrainComponent>(entity), lengthUnitM);
+                }
+            }
             if (const auto* ring = registry.try_get<const RingComponent>(entity); ring && ring->OuterRadius > ring->InnerRadius)
             {
                 gpu.Ring = {static_cast<float>(ring->InnerRadius / lengthUnitM), static_cast<float>(ring->OuterRadius / lengthUnitM),
@@ -297,10 +349,8 @@ export namespace MoleHole
             }
             if (const auto* clouds = registry.try_get<const CloudLayerComponent>(entity))
             {
-                const double surfaceAngle = surface ? surface->RotationAngle
-                                                          + static_cast<double>(surface->PrimeMeridian) * std::numbers::pi / 180.0
-                                                    : 0.0;
-                gpu.CloudOrientation = BodyOrientation(sphere.SpinAxis, surfaceAngle + clouds->RotationAngle);
+                const double prime = surface ? static_cast<double>(surface->PrimeMeridian) * std::numbers::pi / 180.0 : 0.0;
+                gpu.CloudOrientation = BodyOrientation(sphere.SpinAxis, surfaceAngle + prime + clouds->RotationAngle);
                 gpu.Cloud = {static_cast<float>((sphere.Radius + clouds->Altitude) / lengthUnitM), clouds->Opacity,
                              static_cast<float>(slotFor(clouds->Coverage, GPP::TextureRole::Data)), 0.0f};
                 gpu.CloudColor = glm::vec4(clouds->Color, 1.0f);

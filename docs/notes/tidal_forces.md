@@ -17,7 +17,7 @@ Stages:
 | 3a | Gravity-gradient torque on rigid bodies | done (§6) |
 | 3b | Spaghettification: jointed composites in the body's local frame (needs joints in gpp) | planned |
 | 4 | Roche check and break-up into fragment geodesic bodies | done (§7) |
-| 5 | Equilibrium ocean tide on terrain with an ocean | planned |
+| 5 | Equilibrium ocean tide on terrain with an ocean | done (§8) |
 
 Conventions follow `observers.md`: G = c = 1, Boyer–Lindquist coordinates, units of the hole's mass M.
 
@@ -266,6 +266,80 @@ a replay breaks up identically.
 - The fragments' spin is not kept for geodesic bodies (they have no spin). A rigid body's fragments inherit its
   angular velocity.
 - N-body bodies (`NBodyComponent`) are not checked.
+
+## 8. Stage 5: the ocean tide
+
+Code:
+- `src/simulation/ocean_tide.cppm` (`:Simulation.OceanTide`): `BodyTidalTensorWorld`, `EquilibriumTide`, `SeaLevel`,
+  `OceanLevelOffset`, `LockedRotationAngle`, `EvaluateOceanTide` and `OceanTideModule` (PostSim, after the geodesics
+  and the rotation)
+- `OceanTideComponent` in `components.cppm`
+- `FillTideGpu` in `src/rendering/bodies.cppm`
+- `seaLevel`, `seaSlope` and the sea in `terrainHeight`, `terrainIsWater` and `terrainNormal` in `shaders/terrain.glsl`
+
+Tests: `tests/unit/simulation/ocean_tide_tests.cpp`. Scene: `templates/ocean-tide.yaml`, and Miller's planet in
+`templates/interstellar-bodies.yaml`.
+
+**The tide.** The sea surface is an equipotential of the body's own gravity g and the tidal potential ½ E_ij xⁱ xʲ, so
+it lies
+
+    h(n) = −(1 + k₂ − h₂) R² (n·E·n) / (2g) = n·T·n
+
+above the radius (`tidal_effects_references.md` §5). It is a quadratic form: highest along the stretch axis, lowest
+along the strongest squeeze, and traceless, so the mean level stays put. E is the tensor the body feels:
+- a geodesic body's own (relativistic, `BodyTidalSample`);
+- otherwise the field of §6, from every black hole (relativistic) and every other mass, rigid or N-body (Newtonian).
+
+`LoveFactor` is 1 + k₂ − h₂: 1 for a rigid planet, about 0.7 for the Earth. `MaxHeight` scales T down to a largest
+|h|, keeping its shape. That is the clamp the references recommend where the tide outgrows the linear formula.
+
+**Ocean worlds keep their water.** A body with an `OceanTide` but no Terrain is an ocean world, with a flat floor
+`Depth` below the radius. A constant added to h keeps the surface an equipotential. `OceanLevelOffset` picks the
+constant c that makes the mean water column max(0, h + c + D) equal to D again (Fibonacci-sampled sphere, bisection).
+A deep ocean gets c = 0. A shallow one gathers under the two bulges and leaves the floor dry in between, tinted
+`FloorColor`. The equilibrium formula alone would create water there. On the GPU, c goes into T's diagonal:
+n·(T + cI)·n = n·T·n + c on the unit sphere. With a Terrain the land holds the ocean, and there is no offset.
+
+**Tidal lock and rocking.** `TidalLock` turns the body's Surface so that longitude 0 faces its geodesic body's hole,
+else the nearest black hole, else the stretch axis (`LockedRotationAngle`). It adds a rocking of
+`LibrationAmplitude` sin(2π t / `LibrationPeriod`) about the spin axis, with t the body's own time. The bulge follows
+the field, not the planet, so the rocking sweeps it back and forth across the surface. That is Thorne's explanation of
+Miller's waves (`tidal_effects_references.md` §5; the mechanism is attributed to him but not verified there).
+
+**Rendering.** The renderer evaluates the tide afresh from the scene snapshot every frame (`EvaluateOceanTide`),
+because still exports run no simulation. It turns T into the body frame (Rᵀ T R) and uploads it as `TideA`, `TideB`,
+`TideC`. The terrain march takes the sea as max(land, n·T·n). Water gets the slope of the tide as its normal, and the
+bounding shells include the tide's range. A body with a tide but no Terrain is marched like a Terrain whose land is
+flat at −Depth. The relief is traced as geometry only in the camera's local frame (within 20 radii); from farther away
+it only changes the shading.
+
+**Miller's planet (the design target).** On its orbit around a 10⁹ M☉ near-extremal Gargantua (§3), with R = 6371 km
+and g = 12.75 m/s²:
+- the tide is +197 km under Gargantua and opposite, −65.6 km along the orbit and −131 km out of its plane (tested to
+  10⁻³; the (−3, 1, 2)/M² eigenvalues hold to a few 10⁻⁴ at r − M = 4 × 10⁻⁵ M);
+- rocking by δ about the spin axis changes the sea at a point 45° from the bulge by (H_radial − H_orbit) δ;
+- for the film's ±1 km waves, δ = 1 km / 262.4 km = 0.218°. That is the only free parameter, and the planet's
+  `LibrationAmplitude` in `templates/interstellar-bodies.yaml` (period 1 h of its own time, "every hour or so").
+
+The planet's ocean is 200 km deep there, so it covers the planet as in the film. A knee-deep ocean like the film's
+cannot be in equilibrium with a 330 km tidal range: it would gather in two caps under the bulges, as
+`templates/ocean-tide.yaml` shows on a smaller world.
+
+**Validation.**
+- The Moon's equilibrium tide on the Earth: +0.357 m under it and opposite, −0.179 m in between, as in the references'
+  table. The Love factor scales it, and the clamp keeps its shape.
+- A 5 cm ocean world under that tide keeps its water to 10⁻⁶ and is dry between the bulges.
+- A locked body's longitude 0 faces its target for tilted spin axes and prime meridians.
+- Miller's planet: the tide above, and rocking by 0.2183° moves the sea by ±1.000 km at 45° (10⁻³).
+- The tide module's spin frame equals the renderer's `BodyOrientation`.
+
+**Limitations.**
+- Equilibrium only. There is no dynamics, resonance, travelling bore or coastline effect. The "waves" are the
+  equilibrium bulge sweeping by, a planetary-scale swell, not a breaking wall of water.
+- The level offset that conserves water is only computed for ocean worlds, not under a Terrain's oceans.
+- From beyond 20 radii the bulge changes only the shading, not the silhouette.
+- The rocking amplitude is a design choice, calibrated to the film's wave height, not derived from the planet's
+  rotation dynamics.
 
 ## Review (2026-11-30)
 
