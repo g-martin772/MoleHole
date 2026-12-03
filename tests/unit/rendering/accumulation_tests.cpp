@@ -314,3 +314,21 @@ TEST_CASE("The governor ignores frame times while held and resumes from its last
     CHECK(governor.Update(true, 30.0, 33.3, t0 + 6100ms) == interactive);
     CHECK(governor.Update(true, 100.0, 33.3, t0 + 6700ms) < interactive);
 }
+
+TEST_CASE("The render workload key changes with the kernel, the scene and any setting", "[rendering][slicer]")
+{
+    // The budgeted trace pass keys its slicer by it: a stale cost estimate sized one slice past the GPU timeout
+    const RenderSettings lensed{};
+    RenderSettings flat = lensed;
+    flat.TransportMode = Transport::Straight;
+    RenderSettings fewerSteps = lensed;
+    fewerSteps.MaxRaySteps = 4000;
+
+    const auto key = RenderWorkloadKey(lensed, "Scene", "kernel1");
+    CHECK(key == RenderWorkloadKey(lensed, "Scene", "kernel1"));
+    CHECK(key != RenderWorkloadKey(lensed, "Scene", "kernel0"));
+    CHECK(key != RenderWorkloadKey(lensed, "Other scene", "kernel1"));
+    CHECK(key != RenderWorkloadKey(flat, "Scene", "kernel1"));
+    CHECK(key != RenderWorkloadKey(fewerSteps, "Scene", "kernel1"));
+    CHECK(key.starts_with("kernel1:"));
+}

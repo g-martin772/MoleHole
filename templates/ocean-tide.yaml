@@ -46,7 +46,8 @@ Entities:
         GlossyRoughness: 0.25
       OceanTide:
         SurfaceGravity: 2.0
-        LoveFactor: 1.0
+        LoveH: 0
+        LoveK: 0
         MaxHeight: 0
         Depth: 5000
         FloorColor: [5.0, 1.7, 0.62]

@@ -13,11 +13,6 @@ const float WORMHOLE_STEP_FRACTION = 0.1;   // kWormholeStepFraction
 const float WORMHOLE_STEP_ANGLE = 0.03;     // kWormholeStepAngle
 const int WORMHOLE_MAX_STEPS = 4000;        // kWormholeMaxSteps
 
-const int WH_THIS_SIDE = 0;
-const int WH_PAIR = 1;
-const int WH_FAR_SKY = 2;
-const int WH_LOST = 3;
-const int WH_OBJECT = 4;
 
 struct WormholeMouth {
     vec3 center;
@@ -156,148 +151,157 @@ bool wormholePoint(WormholeMouth m, float ell, float phi, vec3 e1, vec3 e2, out 
     return true;
 }
 
-// The ray (origin, dir) inside or at the edge of mouth k's lensing region, traced through it. Objects (spheres,
-// meshes) on the way are tested along chords of the path in the world, on whichever side the ray is.
-int traverseWormhole(int k, vec3 origin, vec3 dir, bool objects, inout vec3 colorValue, inout float alpha,
-                     out vec3 newOrigin, out vec3 newDir, inout vec3 hitPoint, inout bool hitSolid, out vec3 objectColor) {
-    WormholeMouth m = wormholeMouth(k);
-    objects = objects && m.objectsNear;
-    newOrigin = origin;
-    newDir = dir;
-    objectColor = vec3(0.0);
-    mat3 toLocal = transpose(m.frame);
-    vec3 p = toLocal * (origin - m.center);
-    vec3 v = normalize(toLocal * dir);
-    float d = length(p);
-    vec3 e1 = d > 0.0 ? p / d : vec3(1.0, 0.0, 0.0);
-    float nr = dot(v, e1);
-    vec3 tangent = v - nr * e1;
-    float nt = length(tangent);
-    vec3 e2;
-    if (nt > 1e-7) {
-        e2 = tangent / nt;
-    } else {
-        vec3 helper = abs(e1.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-        e2 = normalize(cross(e1, helper));
-        nt = 0.0;
-    }
-
-    // Light from the static observer here (E = 1): p_ℓ = cos, B = r sin of the angle to the outward radial
-    float ell = max(wormholeEllOfDistance(m, max(d, m.rho)), 0.0);
-    float r, dr;
-    wormholeShape(m, ell, r, dr);
-    float pEll = nr;
-    float B = r * nt;
-    float phi = 0.0;
-
-    vec3 previous = origin;
-    for (int i = 0; i < WORMHOLE_MAX_STEPS; i++) {
-        g_stepCount++;
-        if (abs(ell) >= m.ellR && ell * pEll >= 0.0) {
-            wormholeShape(m, ell, r, dr);
-            vec3 u = cos(phi) * e1 + sin(phi) * e2;
-            vec3 t = -sin(phi) * e1 + cos(phi) * e2;
-            vec3 velocity = pEll * u + (B / r) * t;
-            float exitDistance = wormholeWorldDistance(m, ell) * 1.0001;
-            if (ell > 0.0) {
-                newOrigin = m.center + m.frame * (u * exitDistance);
-                newDir = normalize(m.frame * velocity);
-                return WH_THIS_SIDE;
-            }
-            vec3 localDir = wormholeMirror(velocity - 2.0 * dot(velocity, u) * u);
-            if (m.pair < 0) {
-                newDir = normalize(m.frame * localDir);
-                g_universe = m.farSky;
-                return WH_FAR_SKY;
-            }
-            WormholeMouth q = wormholeMouth(m.pair);
-            newOrigin = q.center + q.frame * (wormholeMirror(u) * exitDistance);
-            newDir = normalize(q.frame * localDir);
-            g_universe = q.sky;
-            return WH_PAIR;
-        }
-
-        // RK4 in (ℓ, p_ℓ, φ): dℓ = p_ℓ, dp_ℓ = B² r' / r³, dφ = B / r²
-        // WormholeStep: a fraction of the scale over which r(ℓ) bends, at most WORMHOLE_STEP_ANGLE of swept angle
-        float bendScale = max(abs(ell) - m.a, 0.0) + m.M + 0.01 * m.rho;
-        float h = min(WORMHOLE_STEP_FRACTION * bendScale, WORMHOLE_STEP_ANGLE * r * r / max(abs(B), 1e-30 * r));
-        float r1, d1, r2, d2, r3, d3, r4, d4;
-        wormholeShape(m, ell, r1, d1);
-        float kl1 = pEll, kp1 = B * B * d1 / (r1 * r1 * r1), kf1 = B / (r1 * r1);
-        wormholeShape(m, ell + 0.5 * h * kl1, r2, d2);
-        float kl2 = pEll + 0.5 * h * kp1, kp2 = B * B * d2 / (r2 * r2 * r2), kf2 = B / (r2 * r2);
-        wormholeShape(m, ell + 0.5 * h * kl2, r3, d3);
-        float kl3 = pEll + 0.5 * h * kp2, kp3 = B * B * d3 / (r3 * r3 * r3), kf3 = B / (r3 * r3);
-        wormholeShape(m, ell + h * kl3, r4, d4);
-        float kl4 = pEll + h * kp3, kp4 = B * B * d4 / (r4 * r4 * r4), kf4 = B / (r4 * r4);
-        float ell0 = ell;
-        ell += h / 6.0 * (kl1 + 2.0 * kl2 + 2.0 * kl3 + kl4);
-        pEll += h / 6.0 * (kp1 + 2.0 * kp2 + 2.0 * kp3 + kp4);
-        phi += h / 6.0 * (kf1 + 2.0 * kf2 + 2.0 * kf3 + kf4);
-        wormholeShape(m, ell, r, dr);
-
-        // Objects along the chord, unless it jumps through the throat or lies beyond an unpaired mouth
-        if (objects && (ell0 >= 0.0) == (ell >= 0.0)) {
-            vec3 here;
-            if (wormholePoint(m, ell, phi, e1, e2, here)) {
-                {
-                    vec3 chord = here - previous;
-                    float chordLength = length(chord);
-                    if (chordLength > 0.0) {
-                        if (segmentObjectHit(previous, chord / chordLength, chordLength, objectColor, hitPoint, hitSolid)) {
-                            return WH_OBJECT;
-                        }
-                        foldLayers(g_layerAdd, g_layerTransmit, colorValue, alpha);
-                    }
-                }
-                previous = here;
-            }
-        } else if (objects) {
-            wormholePoint(m, ell, phi, e1, e2, previous);
-        }
-    }
-    g_termination = TERM_STEPS;
-    return WH_LOST;
-}
-
 // The tracer of the black holes and everything else, as selected by the transport
 vec3 traceBlackHoles(vec3 origin, vec3 dir, out vec3 hitPoint, out bool hitSolid) {
     if (u_isPhysicallyAccurate == 1) return rk4RayMarching(origin, dir, hitPoint, hitSolid);
     return hybridRayTrace(origin, dir, hitPoint, hitSolid);
 }
 
-// A camera (or probe) ray through the scene: through the wormholes it meets, then on through the black-hole tracers
+// A camera (or probe) ray through the scene: through the wormholes it meets, then on through the black-hole tracers.
+//
+// One loop walks the whole path: outside a mouth an iteration takes the straight segment to the next lensing region,
+// inside one it takes one RK4 step of the geodesic (ℓ, p_ℓ, φ) in its orbital plane. Either way the iteration ends with
+// the single object test of the segment it covered. GPU compilers inline every call, and segmentObjectHit carries the
+// whole sphere, body, atmosphere and terrain shading: each extra call site added a full copy of it, which doubled the
+// size of this kernel and slowed every pixel (docs/notes/wormhole.md, "Kernel size").
 vec3 traceScene(vec3 origin, vec3 dir, out vec3 hitPoint, out bool hitSolid) {
     hitPoint = vec3(0.0);
     hitSolid = false;
     g_universe = universeAt(origin);
-    if (wormholeCount() == 0) return traceBlackHoles(origin, dir, hitPoint, hitSolid);
+    // No early return to traceBlackHoles for scenes without mouths: the loop below ends at once then, and a second call
+    // site would inline both black-hole tracers a second time
 
-    bool objects = (u_renderSpheres == 1 && u_numSpheres > 0) || u_numMeshInstances > 0 || traceThirdPerson();
+    bool objectsAnywhere = (u_renderSpheres == 1 && u_numSpheres > 0) || u_numMeshInstances > 0 || traceThirdPerson();
     vec3 colorValue = vec3(0.0);
     float alpha = 1.0;
-    for (int hop = 0; hop < WORMHOLE_MAX_HOPS; hop++) {
-        int k;
-        float tEnter;
-        if (!nextWormhole(origin, dir, k, tEnter)) break;
-        vec3 objectColor;
-        if (objects && tEnter > 0.0) {
-            if (segmentObjectHit(origin, dir, tEnter, objectColor, hitPoint, hitSolid)) {
+
+    // Inside mouth `inside` (-1: on a straight segment between mouths)
+    int inside = -1;
+    int hops = 0;
+    int steps = 0;
+    WormholeMouth m;
+    bool objects = false;
+    vec3 e1 = vec3(1.0, 0.0, 0.0), e2 = vec3(0.0, 1.0, 0.0), previous = origin;
+    float ell = 0.0, pEll = 0.0, phi = 0.0, B = 0.0;
+
+    for (int iteration = 0; iteration < WORMHOLE_MAX_HOPS * (WORMHOLE_MAX_STEPS + 2); iteration++) {
+        vec3 segmentFrom = origin;
+        vec3 segmentDir = dir;
+        float segmentLength = 0.0;
+
+        if (inside < 0) {
+            int k;
+            float tEnter;
+            if (hops >= WORMHOLE_MAX_HOPS || !nextWormhole(origin, dir, k, tEnter)) break;
+            hops++;
+            segmentLength = objectsAnywhere ? tEnter : 0.0;
+            origin += dir * tEnter;
+
+            // Enter mouth k: light from the static observer here (E = 1), p_ℓ = cos and B = r sin of its angle to the
+            // outward radial, in the plane of e1 (radial, φ = 0) and e2
+            inside = k;
+            m = wormholeMouth(k);
+            objects = objectsAnywhere && m.objectsNear;
+            steps = 0;
+            mat3 toLocal = transpose(m.frame);
+            vec3 p = toLocal * (origin - m.center);
+            vec3 v = normalize(toLocal * dir);
+            float d = length(p);
+            e1 = d > 0.0 ? p / d : vec3(1.0, 0.0, 0.0);
+            float nr = dot(v, e1);
+            vec3 tangent = v - nr * e1;
+            float nt = length(tangent);
+            if (nt > 1e-7) {
+                e2 = tangent / nt;
+            } else {
+                vec3 helper = abs(e1.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+                e2 = normalize(cross(e1, helper));
+                nt = 0.0;
+            }
+            ell = max(wormholeEllOfDistance(m, max(d, m.rho)), 0.0);
+            float r0, dr0;
+            wormholeShape(m, ell, r0, dr0);
+            pEll = nr;
+            B = r0 * nt;
+            phi = 0.0;
+            previous = origin;
+        } else {
+            g_stepCount++;
+            float r, dr;
+            wormholeShape(m, ell, r, dr);
+            if (abs(ell) >= m.ellR && ell * pEll >= 0.0) {
+                // Out of the lensing region: on this side, out of the paired mouth, or into an unpaired mouth's far sky
+                vec3 u = cos(phi) * e1 + sin(phi) * e2;
+                vec3 t = -sin(phi) * e1 + cos(phi) * e2;
+                vec3 velocity = pEll * u + (B / r) * t;
+                float exitDistance = wormholeWorldDistance(m, ell) * 1.0001;
+                inside = -1;
+                if (ell > 0.0) {
+                    origin = m.center + m.frame * (u * exitDistance);
+                    dir = normalize(m.frame * velocity);
+                    continue;
+                }
+                vec3 localDir = wormholeMirror(velocity - 2.0 * dot(velocity, u) * u);
+                if (m.pair < 0) {
+                    g_universe = m.farSky;
+                    g_termination = TERM_SKY;
+                    return colorValue + alpha * skyRadiance(normalize(m.frame * localDir));
+                }
+                WormholeMouth q = wormholeMouth(m.pair);
+                origin = q.center + q.frame * (wormholeMirror(u) * exitDistance);
+                dir = normalize(q.frame * localDir);
+                g_universe = q.sky;
+                continue;
+            }
+            if (++steps > WORMHOLE_MAX_STEPS) {
+                g_termination = TERM_STEPS;
+                return colorValue;
+            }
+
+            // RK4 in (ℓ, p_ℓ, φ): dℓ = p_ℓ, dp_ℓ = B² r' / r³, dφ = B / r². WormholeStep: a fraction of the scale over
+            // which r(ℓ) bends, at most WORMHOLE_STEP_ANGLE of swept angle
+            float bendScale = max(abs(ell) - m.a, 0.0) + m.M + 0.01 * m.rho;
+            float h = min(WORMHOLE_STEP_FRACTION * bendScale, WORMHOLE_STEP_ANGLE * r * r / max(abs(B), 1e-30 * r));
+            float r1, d1, r2, d2, r3, d3, r4, d4;
+            wormholeShape(m, ell, r1, d1);
+            float kl1 = pEll, kp1 = B * B * d1 / (r1 * r1 * r1), kf1 = B / (r1 * r1);
+            wormholeShape(m, ell + 0.5 * h * kl1, r2, d2);
+            float kl2 = pEll + 0.5 * h * kp1, kp2 = B * B * d2 / (r2 * r2 * r2), kf2 = B / (r2 * r2);
+            wormholeShape(m, ell + 0.5 * h * kl2, r3, d3);
+            float kl3 = pEll + 0.5 * h * kp2, kp3 = B * B * d3 / (r3 * r3 * r3), kf3 = B / (r3 * r3);
+            wormholeShape(m, ell + h * kl3, r4, d4);
+            float kl4 = pEll + h * kp3, kp4 = B * B * d4 / (r4 * r4 * r4), kf4 = B / (r4 * r4);
+            float ell0 = ell;
+            ell += h / 6.0 * (kl1 + 2.0 * kl2 + 2.0 * kl3 + kl4);
+            pEll += h / 6.0 * (kp1 + 2.0 * kp2 + 2.0 * kp3 + kp4);
+            phi += h / 6.0 * (kf1 + 2.0 * kf2 + 2.0 * kf3 + kf4);
+
+            // The chord of this step in the world, unless it jumps through the throat or lies beyond an unpaired mouth
+            if (objects) {
+                vec3 here;
+                bool placed = wormholePoint(m, ell, phi, e1, e2, here);
+                if (placed && (ell0 >= 0.0) == (ell >= 0.0)) {
+                    vec3 chord = here - previous;
+                    segmentLength = length(chord);
+                    segmentFrom = previous;
+                    segmentDir = segmentLength > 0.0 ? chord / segmentLength : dir;
+                }
+                if (placed) previous = here;
+            }
+        }
+
+        // The one object test of the walk
+        if (segmentLength > 0.0) {
+            vec3 objectColor;
+            if (segmentObjectHit(segmentFrom, segmentDir, segmentLength, objectColor, hitPoint, hitSolid)) {
                 return colorValue + alpha * composeLayers(objectColor);
             }
             foldLayers(g_layerAdd, g_layerTransmit, colorValue, alpha);
         }
-        origin += dir * tEnter;
-        vec3 newOrigin, newDir;
-        int fate = traverseWormhole(k, origin, dir, objects, colorValue, alpha, newOrigin, newDir, hitPoint, hitSolid, objectColor);
-        if (fate == WH_OBJECT) return colorValue + alpha * composeLayers(objectColor);
-        if (fate == WH_LOST) return colorValue;
-        if (fate == WH_FAR_SKY) {
-            g_termination = TERM_SKY;
-            return colorValue + alpha * skyRadiance(newDir);
-        }
-        origin = newOrigin;
-        dir = newDir;
+    }
+    if (inside >= 0) {
+        g_termination = TERM_STEPS;
+        return colorValue;
     }
     vec3 behind = traceBlackHoles(origin, dir, hitPoint, hitSolid);
     return colorValue + alpha * behind;

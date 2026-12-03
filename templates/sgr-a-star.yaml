@@ -8,7 +8,7 @@ Entities:
         Name: Sgr A*
         TypeTag: BlackHole
       Transform:
-        Position: [2432397769.023712, 7163951281.128586, 2015768179.9552612]
+        Position: [-49173261035.784, -3114046745.1039886, 37392226924.58737]
         Rotation: [0, 0, 0, 1]
         Scale: [1, 1, 1]
       RigidBody:
@@ -17,6 +17,7 @@ Entities:
         LinearDamping: 0
         AngularDamping: 0.05
         EnableGravity: false
+        GravityScale: 1
       Collider:
         Shape: Sphere
         HalfExtents: [0.5, 0.5, 0.5]
@@ -26,9 +27,15 @@ Entities:
         DynamicFriction: 0.5
         Restitution: 0.1
         IsTrigger: true
+        MaterialId: 0
+        Layer: 0
+        Mask: -1
       BlackHole:
         Mass: 8.544197214389523e+36
+        SpinRange: ThorneLimit
         Spin: 0.728
+        SpinGap: 1.3e-14
+        ChargeTheory: Maxwell
         Charge: 0
         SpinAxis: [-0.1, 1, -0.22]
   - Guid: 7700000000000000002
@@ -46,10 +53,44 @@ Entities:
         NearPlane: 1000000
         FarPlane: 14959787070000
         Primary: true
+  - Guid: 16316896282831672579
+    Components:
+      Metadata:
+        Guid: 16316896282831672579
+        Name: Empty
+        TypeTag: Empty
+      Transform:
+        Position: [182835035567.32025, -105982025451.71222, -696508808836.973]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1.08, 1.08, 1.08]
+      Wormhole:
+        ThroatRadius: 44879361210
+        Length: 10
+        LensingWidth: 50
+        Exit: 4469348882211794221
+        Sky: assets/backgrounds/MilkyWayTrue.hdr
+        FarSky: ""
+  - Guid: 4469348882211794221
+    Components:
+      Metadata:
+        Guid: 4469348882211794221
+        Name: Empty 2
+        TypeTag: Empty
+      Transform:
+        Position: [332074964809.6023, -4408506152543.34, -2423131683411.54]
+        Rotation: [0, 0, 0, 1]
+        Scale: [1, 1, 1]
+      Wormhole:
+        ThroatRadius: 44879361210
+        Length: 10
+        LensingWidth: 50
+        Exit: 16316896282831672579
+        Sky: ""
+        FarSky: ""
 Render:
   Version: 1
   Contexts:
-    Edit: Interstellar
+    Edit: Reference (edited)
     Play: Legacy
     Reference: Reference
     Export: Legacy
@@ -93,3 +134,18 @@ Render:
         post.exposure: 0.3
         post.bloom_threshold: 0.592
         post.bloom_intensity: 18.711
+    - Name: Reference (edited)
+      Description: Geodesic integration at reference tolerance with the volumetric disk. For final renders.
+      Base: Reference
+      Set:
+        spacetime.solution: KerrNewman
+        spacetime.ned_photons: false
+        transport.step_size: 0.0866
+        transport.max_steps: 57829
+        transport.adaptive_rate: 0.9
+        disk.display_temperature: 14191
+        disk.hot_spots: 4
+        camera.observer: Raindrop
+        sampling.resolution_scale: 60
+        post.tonemap: Aces
+        post.exposure: -0.9

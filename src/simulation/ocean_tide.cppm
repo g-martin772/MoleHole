@@ -216,10 +216,16 @@ export namespace MoleHole
     // range, and for a locked body the rotation angle that makes it face what pulls on it, rocking included.
     // The simulation keeps the readouts and the rotation with it; the renderer evaluates it afresh every frame, so a
     // still export (which runs no simulation) shows the tide too.
+    // Equilibrium[n] = n·T₀·n is h_eq; the sea stands at SeaScale h_eq + Offset (Tide, offset in its diagonal), the solid
+    // surface moves by BodyScale h_eq (Body).
     struct OceanTideState
     {
+        Matrix3 Equilibrium{};
         Matrix3 Tide{};
+        Matrix3 Body{};
+        double SeaScale{1.0}, BodyScale{0.0};
         double Highest{0.0}, Lowest{0.0}, Offset{0.0}, WetFraction{1.0};
+        double BodyHighest{0.0}, BodyLowest{0.0};
         bool Clamped{false};
         std::optional<double> LockedAngle; // Surface::RotationAngle, without the prime meridian
     };
@@ -230,11 +236,14 @@ export namespace MoleHole
         const auto tidal = BodyTidalTensorWorld(scene, entity);
         if (!tidal || !(tide.SurfaceGravity > 0.0)) return std::nullopt;
         OceanTideState state;
-        auto t = EquilibriumTide(*tidal, sphere.Radius, tide.SurfaceGravity, tide.LoveFactor);
+        state.SeaScale = 1.0 + tide.LoveK;
+        state.BodyScale = tide.LoveH;
+        auto t = EquilibriumTide(*tidal, sphere.Radius, tide.SurfaceGravity);
         const auto axes = PrincipalAxes(t);
         double highest = axes.Eigenvalues[2];
         double lowest = axes.Eigenvalues[0];
-        const double largest = std::max(std::abs(highest), std::abs(lowest));
+        // The clamp applies to the largest of the sea and the body, keeping the shape
+        const double largest = std::max(std::abs(highest), std::abs(lowest)) * std::max(state.SeaScale, state.BodyScale);
         state.Clamped = tide.MaxHeight > 0.0 && largest > tide.MaxHeight;
         if (state.Clamped)
         {
@@ -246,14 +255,30 @@ export namespace MoleHole
             highest *= scale;
             lowest *= scale;
         }
-        // An ocean world keeps its water; with a Terrain the land holds the ocean and the level stays put
+        state.Equilibrium = t;
+        const auto scaled = [&](const double factor)
+        {
+            Matrix3 m = t;
+            for (auto& row : m)
+            {
+                for (auto& value : row) value *= factor;
+            }
+            return m;
+        };
+        state.Body = scaled(state.BodyScale);
+        state.BodyHighest = state.BodyScale * highest;
+        state.BodyLowest = state.BodyScale * lowest;
+        // An ocean world keeps its water: its column is the sea over the moving floor, (1 + k₂ - h₂) h_eq + c + D.
+        // With a Terrain the land holds the ocean and the level stays put.
         double offset = 0.0;
-        if (!scene.Registry().all_of<TerrainComponent>(entity)) offset = OceanLevelOffset(t, tide.Depth, state.WetFraction);
-        for (std::size_t i = 0; i < 3; ++i) t[i][i] += offset; // n·(T + c I)·n = n·T·n + c on the unit sphere
-        state.Tide = t;
+        if (!scene.Registry().all_of<TerrainComponent>(entity))
+            offset = OceanLevelOffset(scaled(state.SeaScale - state.BodyScale), tide.Depth, state.WetFraction);
+        auto sea = scaled(state.SeaScale);
+        for (std::size_t i = 0; i < 3; ++i) sea[i][i] += offset; // n·(T + c I)·n = n·T·n + c on the unit sphere
+        state.Tide = sea;
         state.Offset = offset;
-        state.Highest = highest + offset;
-        state.Lowest = lowest + offset;
+        state.Highest = state.SeaScale * highest + offset;
+        state.Lowest = state.SeaScale * lowest + offset;
 
         const auto* surface = scene.Registry().try_get<const SurfaceComponent>(entity);
         if (tide.TidalLock && surface)
@@ -297,12 +322,17 @@ export namespace MoleHole
                 if (!state)
                 {
                     tide.Tide = {};
+                    tide.BodyTide = {};
+                    tide.BodyHighest = tide.BodyLowest = 0.0;
                     tide.Highest = tide.Lowest = tide.Offset = 0.0;
                     tide.WetFraction = 1.0;
                     tide.Clamped = false;
                     continue;
                 }
                 tide.Tide = PackTide(state->Tide);
+                tide.BodyTide = PackTide(state->Body);
+                tide.BodyHighest = state->BodyHighest;
+                tide.BodyLowest = state->BodyLowest;
                 tide.Highest = state->Highest;
                 tide.Lowest = state->Lowest;
                 tide.Offset = state->Offset;

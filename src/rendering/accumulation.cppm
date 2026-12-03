@@ -101,6 +101,19 @@ export namespace MoleHole
         }
     }
 
+    // What the cost of a traced workgroup depends on: the kernel variant, the scene and every render setting. The budgeted
+    // trace and probe passes key their slicer by it (AddBudgetedComputePass), so switching profile (Flat to Traced is
+    // ~25 000 times dearer per pixel), scene or settings, or the B side of an A/B split, never sizes a slice from another
+    // workload's cost. One such slice ran past the driver's GPU timeout and lost the device.
+    [[nodiscard]] inline std::string RenderWorkloadKey(const RenderSettings& settings, const std::string_view sceneName,
+                                                       const std::string_view variant)
+    {
+        SignatureHasher hasher;
+        HashSettings(hasher, settings);
+        hasher.String(sceneName);
+        return std::format("{}:{:016x}", variant, hasher.Digest());
+    }
+
     struct RefinementStatus
     {
         std::uint32_t Samples = 0;

@@ -87,10 +87,17 @@ TEST_CASE("Ocean tide: the Moon's equilibrium tide on the Earth", "[simulation][
     // Mean sea level unchanged: the tide is traceless
     CHECK(t[0][0] + t[1][1] + t[2][2] == Approx(0.0).margin(1e-12));
 
-    // Love numbers scale it; the clamp keeps its shape
-    auto elastic = MakeEarthMoon({.SurfaceGravity = deep.SurfaceGravity, .LoveFactor = 0.7});
+    // An elastic Earth (h₂ = 0.6, k₂ = 0.3): the sea stands at 1.3 h_eq, the sea floor moves by 0.6 h_eq, so the tide
+    // relative to the floor is (1 + k₂ - h₂) = 0.7 of the rigid one
+    auto elastic = MakeEarthMoon({.SurfaceGravity = deep.SurfaceGravity, .LoveH = 0.6, .LoveK = 0.3});
     module.OnTick(elastic, 0.0f);
-    CHECK(TideOf(elastic, "Earth").Highest == Approx(0.7 * peak).epsilon(1e-6));
+    const auto& earth = TideOf(elastic, "Earth");
+    CHECK(earth.Highest == Approx(1.3 * peak).epsilon(1e-6));
+    CHECK(earth.BodyHighest == Approx(0.6 * peak).epsilon(1e-6));
+    CHECK(earth.BodyLowest == Approx(-0.3 * peak).epsilon(1e-6));
+    const glm::dvec3 subMoon(1.0, 0.0, 0.0);
+    CHECK(SeaLevel(UnpackTide(earth.Tide), subMoon) - SeaLevel(UnpackTide(earth.BodyTide), subMoon) == Approx(0.7 * peak).epsilon(1e-6));
+    CHECK(TideOf(scene, "Earth").BodyHighest == 0.0); // rigid by default
     auto clamped = MakeEarthMoon({.SurfaceGravity = deep.SurfaceGravity, .MaxHeight = 0.1});
     module.OnTick(clamped, 0.0f);
     CHECK(TideOf(clamped, "Earth").Clamped);
@@ -141,6 +148,7 @@ TEST_CASE("Ocean tide: Miller's planet and the rocking that makes its waves", "[
     CHECK(highest == Approx(196.8e3).epsilon(1e-3));
 
     const OceanTideComponent tideSettings{.SurfaceGravity = 12.75, .Depth = 200.0e3, .TidalLock = true};
+
     auto scene = MakeMiller(tideSettings);
     GeodesicSimulationModule geodesics;
     OceanTideModule module;
@@ -187,4 +195,18 @@ TEST_CASE("Ocean tide: its spin frame is the renderer's body orientation", "[sim
             CHECK(std::abs(glm::dot(a, b)) == Approx(1.0f).epsilon(1e-6));
         }
     }
+}
+
+TEST_CASE("Ocean tide: a fluid ocean world bulges itself and keeps its water", "[simulation][tidal][tide]")
+{
+    // Homogeneous fluid body: h₂ = 5/2, k₂ = 3/2. The floor moves by 2.5 h_eq, the sea by 2.5 h_eq + c: the ocean's
+    // column 1 + k₂ - h₂ = 0 varies not at all, so a shallow ocean covers it all and c stays 0
+    auto scene = MakeEarthMoon({.SurfaceGravity = kEarthGM / (kEarthRadius * kEarthRadius), .LoveH = 2.5, .LoveK = 1.5, .Depth = 0.05});
+    OceanTideModule module;
+    module.OnTick(scene, 0.0f);
+    const auto& tide = TideOf(scene, "Earth");
+    const double peak = kMoonGM / kEarthGM * std::pow(kEarthRadius, 4) / std::pow(kMoonDistance, 3);
+    CHECK(tide.BodyHighest == Approx(2.5 * peak).epsilon(1e-6));
+    CHECK(tide.WetFraction == 1.0);
+    CHECK(tide.Offset == Approx(0.0).margin(1e-9));
 }

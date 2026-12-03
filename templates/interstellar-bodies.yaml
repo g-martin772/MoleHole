@@ -74,7 +74,8 @@ Entities:
       # across the surface, the film's waves. 200 km deep so the ocean covers the planet as in the film.
       OceanTide:
         SurfaceGravity: 12.75
-        LoveFactor: 1.0
+        LoveH: 0
+        LoveK: 0
         MaxHeight: 0
         Depth: 200000
         TidalLock: true

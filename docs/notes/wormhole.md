@@ -91,6 +91,15 @@ precision near the camera.
 Inside a lensing region, the camera never uses a body's local frame (`ChooseLocalFrame`), because rays must start at
 the camera to find the throat.
 
+**Kernel size.** GPU compilers inline every function at every call site. `traceScene` is therefore one loop with exactly
+one call of `segmentObjectHit` (which carries the whole sphere, body, atmosphere and terrain shading) and one call of
+`traceBlackHoles` (the Kerr marcher and the hybrid tracer), even when the scene has no mouths. The first version had an
+early `return traceBlackHoles(...)` for mouthless scenes and two extra object tests. That inlined both black-hole
+tracers twice and doubled the tracer kernel: 283k → 601k SPIR-V words, 0.93 → 2.09 MB of RDNA3 code, 13k → 32k spilled
+VGPRs. Every pixel got slower, Schwarzschild included, and heavy scenes ran single GPU submissions past the driver's
+timeout ("device lost"). Fixed, it is 327k words, 1.09 MB and 16k spills. `RADV_DEBUG=shaderstats,nocache` prints these
+numbers. Keep checking them when adding a call to a large function in the tracer.
+
 ## 5. Flying through
 
 The free-fly camera's move each frame is checked against every throat sphere (`CrossWormholes`). A move that reaches

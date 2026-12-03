@@ -290,7 +290,12 @@ along the strongest squeeze, and traceless, so the mean level stays put. E is th
 - a geodesic body's own (relativistic, `BodyTidalSample`);
 - otherwise the field of §6, from every black hole (relativistic) and every other mass, rigid or N-body (Newtonian).
 
-`LoveFactor` is 1 + k₂ − h₂: 1 for a rigid planet, about 0.7 for the Earth. `MaxHeight` scales T down to a largest
+**The body tides too.** The solid surface (an ocean world's floor, a Terrain's land) moves by h₂ h_eq, with h₂ the
+Love number `LoveH`. The sea stands at (1 + k₂) h_eq (`LoveK`: the bulging body's own gravity pulls the water further).
+Relative to the floor the ocean tide is therefore (1 + k₂ − h₂) h_eq. Values: rigid 0 and 0 (the default; only the
+water moves), the Earth about 0.6 and 0.3, a homogeneous fluid 5/2 and 3/2. A fluid body changes its whole shape and its
+ocean column not at all. The renderer adds the body's shift to the land, so the planet's silhouette bulges with it.
+`MaxHeight` scales T down to a largest
 |h|, keeping its shape. That is the clamp the references recommend where the tide outgrows the linear formula.
 
 **Ocean worlds keep their water.** A body with an `OceanTide` but no Terrain is an ocean world, with a flat floor

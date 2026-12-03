@@ -312,6 +312,16 @@ namespace MoleHole
             TracedMeshBindings Meshes;
         };
 
+        [[nodiscard]] std::string TraceCostKey(const RenderFrameContext& ctx, const int kernel)
+        {
+            return RenderWorkloadKey(ctx.Settings, ctx.Scene.Metadata().Name, std::format("kernel{}", kernel));
+        }
+
+        [[nodiscard]] std::string ProbeCostKey(const RenderFrameContext& ctx, const bool f64)
+        {
+            return RenderWorkloadKey(ctx.Settings, ctx.Scene.Metadata().Name, f64 ? "probe-f64" : "probe");
+        }
+
         // Binding 0 is the kernel's output: the trace image for the camera, the probe image for the probes.
         // Layout (shaders): 1 params, 2-5 sky, LUTs and the second (wormhole) sky at 4, 6-12 traced meshes, 13-16 trails, 17-20 bodies.
         void WriteTraceSet(const TraceBindings& b, const ShaderPipeline& shader, const vk::DescriptorSet set,
@@ -484,7 +494,7 @@ namespace MoleHole
                         cmd.pushConstants(pipeline->GetLayout(), vk::ShaderStageFlagBits::eCompute, 0,
                                           sizeof(push), push.data());
                         cmd.dispatch(slice.Count, 1, 1);
-                    });
+                    }, TraceCostKey(ctx, static_cast<int>(kernel)));
             }
 
             [[nodiscard]] bool Settled() const noexcept { return m_ProbeFramesSettled; }
@@ -662,7 +672,7 @@ namespace MoleHole
                         const std::array<std::uint32_t, 2> push{slice.First, kGroupsPerRow};
                         cmd.pushConstants(pipeline->GetLayout(), vk::ShaderStageFlagBits::eCompute, 0, sizeof(push), push.data());
                         cmd.dispatch(slice.Count, 1, 1);
-                    });
+                    }, ProbeCostKey(ctx, f64));
                 auto reduce = reduceCompiled;
                 auto* lighting = m_LightingBuffer.get();
                 const auto device = m_Res.Device;

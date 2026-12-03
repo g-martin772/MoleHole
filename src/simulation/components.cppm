@@ -163,24 +163,30 @@ export namespace MoleHole
         int Seed{1};
     };
 
-    // The equilibrium ocean tide of a body (docs/notes/tidal_forces.md §8): the sea surface is an equipotential of the
-    // body's gravity and the tidal field E it feels, h(n) = -LoveFactor R² (n·E·n) / (2 g) above the radius. Works with
-    // a Terrain that has an Ocean, or alone: an ocean world whose floor lies Depth below the radius.
+    // The equilibrium tide of a body (docs/notes/tidal_forces.md §8). With h_eq(n) = -R² (n·E·n) / (2 g), the tide of
+    // the tidal field E it feels, the solid body bulges by h₂ h_eq (Love number LoveH: 0 rigid, 5/2 a homogeneous fluid)
+    // and the sea stands at (1 + k₂) h_eq (LoveK: the extra pull of the bulging body's own gravity). Works with a
+    // Terrain (its land moves, its Ocean rises), or alone: an ocean world whose floor lies Depth below the radius.
     // TidalLock turns the body (its Surface) to face what pulls on it, rocking by LibrationAmplitude with
     // LibrationPeriod: the bulge stays with the field, so it sweeps back and forth across the surface (Thorne's
     // explanation of Miller's waves; the amplitude is a project choice, see the notes).
     struct OceanTideComponent
     {
         double SurfaceGravity{9.80665}; // m/s²
-        double LoveFactor{1.0};         // (1 + k₂ - h₂): 1 for a rigid planet, about 0.7 for the Earth
+        double LoveH{0.0};              // h₂: the solid body's own tide; 0 rigid, about 0.6 the Earth, 5/2 a fluid body
+        double LoveK{0.0};              // k₂: 0 rigid, about 0.3 the Earth, 3/2 a fluid body
         double MaxHeight{0.0};          // m: clamp on the largest |h|, the shape is kept; 0 = none
         double Depth{4000.0};           // m: the ocean floor below the radius when the body has no Terrain
         glm::vec3 FloorColor{0.55f, 0.45f, 0.35f}; // tints the albedo where the floor of an ocean world lies dry
         bool TidalLock{false};
         double LibrationAmplitude{0.0}; // degrees about the spin axis
         double LibrationPeriod{3600.0}; // s of the body's own time
-        // Runtime, not saved: the tide tensor T in world axes (m), h(n) = n·T·n, as xx, yy, zz, xy, xz, yz
+        // Runtime, not saved: the sea level n·T·n above the radius, T in world axes (m) as xx, yy, zz, xy, xz, yz;
+        // the solid surface's shift n·B·n
         std::array<double, 6> Tide{};
+        std::array<double, 6> BodyTide{};
+        double BodyHighest{0.0};   // m: largest and smallest shift of the solid surface
+        double BodyLowest{0.0};
         double Highest{0.0};       // m: highest and lowest sea level (the lowest may lie below the floor: dry there)
         double Lowest{0.0};
         double Offset{0.0};        // m: level shift that conserves the water of an ocean world (in Tide's diagonal)
@@ -476,8 +482,10 @@ namespace MoleHole
                 .Fields = {
                     GPP::Field("SurfaceGravity", &OceanTideComponent::SurfaceGravity,
                                {.Label = "Surface gravity m/s²", .Min = 1e-3, .Speed = 0.01}),
-                    GPP::Field("LoveFactor", &OceanTideComponent::LoveFactor,
-                               {.Label = "1 + k₂ - h₂", .Min = 0.0, .Max = 3.0, .Speed = 0.01}),
+                    GPP::Field("LoveH", &OceanTideComponent::LoveH,
+                               {.Label = "Love h₂ (body; 0 rigid, 2.5 fluid)", .Min = 0.0, .Max = 3.0, .Speed = 0.01}),
+                    GPP::Field("LoveK", &OceanTideComponent::LoveK,
+                               {.Label = "Love k₂ (0 rigid, 1.5 fluid)", .Min = 0.0, .Max = 2.0, .Speed = 0.01}),
                     GPP::Field("MaxHeight", &OceanTideComponent::MaxHeight,
                                {.Label = "Clamp |h| (0 = none)", .Min = 0.0, .Speed = 100.0, .Dim = GPP::Units::Dimension::Length}),
                     GPP::Field("Depth", &OceanTideComponent::Depth,
@@ -495,6 +503,9 @@ namespace MoleHole
                     GPP::Computed<OceanTideComponent, double>(
                         "Lowest", [](const OceanTideComponent& c) { return c.Lowest; }, nullptr,
                         {.Label = "Lowest sea level", .Dim = GPP::Units::Dimension::Length}),
+                    GPP::Computed<OceanTideComponent, double>(
+                        "BodyHighest", [](const OceanTideComponent& c) { return c.BodyHighest; }, nullptr,
+                        {.Label = "Body bulge", .Dim = GPP::Units::Dimension::Length}),
                     GPP::Computed<OceanTideComponent, double>(
                         "WetFraction", [](const OceanTideComponent& c) { return c.WetFraction; }, nullptr,
                         {.Label = "Surface under water", .Format = "%.3f"}),

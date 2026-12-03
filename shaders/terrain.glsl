@@ -29,8 +29,10 @@ float terrainDetail(BodyData b, vec3 n, float radius, float footprint) {
     return amplitude * (2.0 * sum / total - 1.0);
 }
 
-// Land height (before the ocean): the height map between its black and white heights, plus detail; without a height
-// map the land is flat at the black height (the floor of an ocean world, FillTideGpu).
+float tideEquilibrium(BodyData b, vec3 n);
+
+// Land height (before the ocean): the height map between its black and white heights, plus detail, moved by the body's
+// own tide h₂ h_eq; without a height map the land is flat at the black height (the floor of an ocean world).
 float terrainLandHeight(BodyData b, vec3 n, float radius, float footprint) {
     float h = b.terrain.x;
     int slot = b.flags.y;
@@ -38,21 +40,26 @@ float terrainLandHeight(BodyData b, vec3 n, float radius, float footprint) {
         float value = sampleBodyMap(slot, equirectUv(n), footprint, radius, 1.0, vec4(0.0)).r;
         h = mix(b.terrain.x, b.terrain.y, value);
     }
-    return h + terrainDetail(b, n, radius, footprint);
+    return h + terrainDetail(b, n, radius, footprint) + b.tideD.x * tideEquilibrium(b, n);
 }
 
-// Sea level above the radius: the equilibrium ocean tide n·T·n (OceanTideComponent; 0 without one)
-float seaLevel(BodyData b, vec3 n) {
+// The equilibrium tide h_eq = n·T·n (OceanTideComponent; 0 without one)
+float tideEquilibrium(BodyData b, vec3 n) {
     return n.x * n.x * b.tideA.x + n.y * n.y * b.tideA.y + n.z * n.z * b.tideA.z
          + 2.0 * (n.x * n.y * b.tideA.w + n.x * n.z * b.tideB.x + n.y * n.z * b.tideB.y);
 }
 
-// Gradient of the sea level along the surface, per unit length: 2 (T n)_tangential / radius
+// Sea level above the radius: (1 + k₂) h_eq + the offset that conserves an ocean world's water; 0 without a tide
+float seaLevel(BodyData b, vec3 n) {
+    return b.tideD.y * tideEquilibrium(b, n) + b.tideD.z;
+}
+
+// Gradient of the sea level along the surface, per unit length: 2 (1 + k₂) (T n)_tangential / radius
 vec3 seaSlope(BodyData b, vec3 n, float radius) {
     vec3 tn = vec3(b.tideA.x * n.x + b.tideA.w * n.y + b.tideB.x * n.z,
                    b.tideA.w * n.x + b.tideA.y * n.y + b.tideB.y * n.z,
                    b.tideB.x * n.x + b.tideB.y * n.y + b.tideA.z * n.z);
-    return 2.0 * (tn - dot(tn, n) * n) / radius;
+    return 2.0 * b.tideD.y * (tn - dot(tn, n) * n) / radius;
 }
 
 // The visible surface: water at sea level (the radius, raised by the tide) over land below it when there is an ocean.
@@ -68,8 +75,8 @@ bool terrainIsWater(BodyData b, vec3 n, float radius, float footprint) {
 // Highest and lowest the surface can be, for the bounding shells of the march.
 void terrainBounds(BodyData b, out float lowest, out float highest) {
     float detail = abs(b.terrain.z);
-    highest = (b.flags.y >= 0 ? max(b.terrain.x, b.terrain.y) : b.terrain.x) + detail;
-    lowest = (b.flags.y >= 0 ? min(b.terrain.x, b.terrain.y) : b.terrain.x) - detail;
+    highest = (b.flags.y >= 0 ? max(b.terrain.x, b.terrain.y) : b.terrain.x) + detail + b.tideE.x;
+    lowest = (b.flags.y >= 0 ? min(b.terrain.x, b.terrain.y) : b.terrain.x) - detail + b.tideE.y;
     if (b.flags.z != 0) {
         highest = max(highest, b.tideB.z);
         lowest = max(lowest, b.tideB.w);

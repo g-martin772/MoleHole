@@ -50,13 +50,17 @@ export namespace MoleHole
         glm::vec4 Terrain{0.0f};       // render units: height of black, height of white, detail amplitude, detail scale
         glm::vec4 TerrainSeed{0.0f};   // xyz: noise offset from the seed; w: 1 = the body has a Terrain
         glm::vec4 Ring{0.0f};          // inner radius, outer radius (render units; 0 = none), strip slot, opacity
-        // Ocean tide (OceanTideComponent): sea level n·T·n above the radius, T in the body frame, render units;
+        // Tide (OceanTideComponent): the equilibrium tide h_eq = n·T·n, T in the body frame, render units;
         // TideA = (Txx, Tyy, Tzz, Txy), TideB = (Txz, Tyz, highest, lowest sea level)
         glm::vec4 TideA{0.0f};
         glm::vec4 TideB{0.0f};
         glm::vec4 TideC{0.0f}; // rgb: the dry floor's tint; w = 1 for an ocean world (a tide without a Terrain)
+        // x: h₂ (the solid surface moves by x h_eq), y: 1 + k₂ (the sea stands at y h_eq + z), z: the sea's offset;
+        // all 0 without a tide, which leaves the sea at the radius
+        glm::vec4 TideD{0.0f};
+        glm::vec4 TideE{0.0f}; // x, y: largest and smallest shift of the solid surface
     };
-    static_assert(sizeof(BodyGpu) == 304);
+    static_assert(sizeof(BodyGpu) == 336);
 
     inline void FillTerrainGpu(BodyGpu& gpu, const TerrainComponent& terrain, const BodyTextureSlotFn& slotFor,
                                const double lengthUnitM)
@@ -80,7 +84,7 @@ export namespace MoleHole
     inline void FillTideGpu(BodyGpu& gpu, const OceanTideComponent& tide, const OceanTideState& state, const bool hasTerrain,
                             const double lengthUnitM)
     {
-        const auto& t = state.Tide;
+        const auto& t = state.Equilibrium;
         const glm::dmat3 world(glm::dvec3(t[0][0], t[1][0], t[2][0]), glm::dvec3(t[0][1], t[1][1], t[2][1]),
                                glm::dvec3(t[0][2], t[1][2], t[2][2]));
         const glm::dvec4 q(gpu.Orientation);
@@ -96,6 +100,8 @@ export namespace MoleHole
         const auto length = [lengthUnitM](const double metres) { return static_cast<float>(metres / lengthUnitM); };
         gpu.TideA = {length(body[0][0]), length(body[1][1]), length(body[2][2]), length(body[1][0])};
         gpu.TideB = {length(body[2][0]), length(body[2][1]), length(state.Highest), length(state.Lowest)};
+        gpu.TideD = {static_cast<float>(state.BodyScale), static_cast<float>(state.SeaScale), length(state.Offset), 0.0f};
+        gpu.TideE = {length(state.BodyHighest), length(state.BodyLowest), 0.0f, 0.0f};
         if (!hasTerrain)
         {
             gpu.Flags.y = -1;

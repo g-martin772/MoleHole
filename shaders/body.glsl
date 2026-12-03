@@ -19,9 +19,11 @@ struct BodyData
     vec4 terrain;         // render units: height of black, height of white, detail amplitude, detail scale
     vec4 terrainSeed;     // xyz: noise offset; w: 1 = the body has a Terrain
     vec4 ring;            // inner radius, outer radius (0: none), strip slot, opacity
-    vec4 tideA;           // ocean tide, body frame, render units: Txx, Tyy, Tzz, Txy (sea level n·T·n, terrain.glsl)
+    vec4 tideA;           // equilibrium tide h_eq = n·T·n, body frame, render units: Txx, Tyy, Tzz, Txy (terrain.glsl)
     vec4 tideB;           // Txz, Tyz, highest and lowest sea level
     vec4 tideC;           // rgb: dry floor tint; w = 1: an ocean world (tide without a Terrain)
+    vec4 tideD;           // h₂ (solid shift = x h_eq), 1 + k₂ (sea = y h_eq + z), the sea's offset z
+    vec4 tideE;           // largest and smallest shift of the solid surface
 };
 
 layout(set = 0, binding = 17, std430) readonly buffer BodyBlock { BodyData u_bodies[]; };
